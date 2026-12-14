@@ -64,7 +64,7 @@ def curly_g2(z: Arr, kind: G2) -> Arr:
 
 def g2(z: Arr, kind: G2) -> Arr:
     z = np.asarray(z, dtype=np.float64)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
         if kind == G2.NEG_INV:
             return -1.0 / z
         if kind == G2.INV_SQRT:
@@ -101,6 +101,7 @@ def g2_prime_prime(z: Arr, kind: G2) -> Arr:
         if kind == G2.INV_SQUARE:
             return 6.0 / z**4
         if kind == G2.LOGISTIC:
-            ez = np.exp(z)
-            return -ez * (ez - 1.0) / (1.0 + ez) ** 3
+            ez = np.exp(-np.abs(z))
+            sign = np.where(z >= 0.0, -1.0, 1.0)
+            return sign * ez * (1.0 - ez) / (1.0 + ez) ** 3
         return np.exp(z)

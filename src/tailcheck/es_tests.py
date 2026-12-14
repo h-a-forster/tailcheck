@@ -110,6 +110,8 @@ def acerbi_szekely_test(
         x = np.asarray(simulate(rng, k), dtype=np.float64)
         if x.shape != (k, t):
             raise ValueError(f"simulate returned shape {x.shape}, expected {(k, t)}")
+        if not np.all(np.isfinite(x)):
+            raise ValueError("simulate returned non-finite values")
         z, und = _z_paths(x, qa, ea, alpha, statistic)
         sims.append(z)
         n_undefined += und
@@ -225,6 +227,23 @@ def mcneil_frey(
         tb = math.sqrt(m) * bs.mean(axis=1) / bsd
     tb = tb[np.isfinite(tb)]
     b = len(tb)
+    if b == 0:
+        return BacktestResult(
+            "mcneil_frey",
+            t0,
+            math.nan,
+            len(ra),
+            None,
+            "less",
+            {
+                "reason": "all bootstrap resamples had zero variance",
+                "hits": m,
+                "mean_residual": float(eps.mean()),
+                "pvalue_t_less": float(stats.t.cdf(t0, m - 1)),
+                "pvalue_t_two_sided": float(2 * stats.t.sf(abs(t0), m - 1)),
+                "n_boot": 0,
+            },
+        )
     p_less = (1 + int(np.sum(tb <= t0))) / (b + 1)
     p_two = (1 + int(np.sum(np.abs(tb) >= abs(t0)))) / (b + 1)
     return BacktestResult(

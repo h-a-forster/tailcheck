@@ -167,21 +167,33 @@ def _gpd_pwm(y: Arr) -> tuple[float, float]:
     """Hosking-Wallis (1987) probability-weighted moments estimates (xi, beta)."""
     ys = np.sort(y)
     n = len(ys)
-    b0 = ys.mean()
-    b1 = np.sum((np.arange(n)) / (n - 1) * ys) / n
+    if n < 2:
+        raise ValueError("GPD PWM requires at least 2 exceedances")
+    b0 = float(ys.mean())
+    b1 = float(np.sum((np.arange(n)) / (n - 1) * ys) / n)
     # a0 = b0, a1 = E[Y (1 - F)] = b0 - b1
     a0, a1 = b0, b0 - b1
-    xi = 2 - a0 / (a0 - 2 * a1)
-    beta = 2 * a0 * a1 / (a0 - 2 * a1)
+    denom = a0 - 2 * a1
+    if not (a0 > 0 and a1 > 0 and denom > 0):
+        raise ValueError("degenerate exceedances for GPD PWM estimation")
+    xi = 2 - a0 / denom
+    beta = 2 * a0 * a1 / denom
     # Hosking-Wallis use k = -xi; convert to the scipy/McNeil sign convention
     return float(xi), float(beta)
 
 
 def fit_gpd_tail(z: Arr, tail_fraction: float) -> GPDTail:
     """GPD on the k largest losses ``-z`` above the (k+1)-th largest (McNeil-Frey 2000)."""
-    loss = np.sort(-z)[::-1]
+    if not 0.0 < tail_fraction < 1.0:
+        raise ValueError(f"tail_fraction must be in (0, 1), got {tail_fraction}")
+    za = np.asarray(z, dtype=np.float64)
+    if za.ndim != 1 or not np.all(np.isfinite(za)):
+        raise ValueError("z must be a finite 1-D array")
+    loss = np.sort(-za)[::-1]
     n = len(loss)
     k = max(10, int(round(tail_fraction * n)))
+    if k >= n:
+        raise ValueError(f"need more than {k} observations for tail_fraction={tail_fraction}")
     u = float(loss[k])
     y = loss[:k] - u
     method = "mle"
@@ -207,6 +219,12 @@ def fit_gpd_tail(z: Arr, tail_fraction: float) -> GPDTail:
 
 def gpd_var_es(t: GPDTail, alpha: float) -> tuple[float, float]:
     """(VaR, ES) on the loss scale (positive numbers) at tail probability ``alpha``."""
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha}")
+    if t.beta <= 0 or t.k <= 0 or t.n <= 0:
+        raise ValueError("GPD tail parameters must have beta > 0, k > 0 and n > 0")
+    if t.xi >= 1.0:
+        raise ValueError(f"GPD expected shortfall is infinite for xi >= 1 (got {t.xi})")
     ratio = t.n * alpha / t.k
     if abs(t.xi) < 1e-6:
         var = t.u - t.beta * math.log(ratio)

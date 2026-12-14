@@ -59,6 +59,17 @@ def test_g2_type1_second_derivative_is_minus_two_over_z_cubed() -> None:
     assert gfuns.g2_prime_prime(np.array([-2.0]), G2.NEG_INV)[0] == pytest.approx(0.25)
 
 
+def test_g2_logistic_extreme_arguments_do_not_overflow() -> None:
+    z = np.array([-1000.0, -50.0, 0.0, 50.0, 1000.0])
+    assert np.all(np.isfinite(gfuns.curly_g2(z, G2.LOGISTIC)))
+    assert np.all(np.isfinite(gfuns.g2(z, G2.LOGISTIC)))
+    assert np.all(np.isfinite(gfuns.g2_prime(z, G2.LOGISTIC)))
+    g2pp = gfuns.g2_prime_prime(z, G2.LOGISTIC)
+    assert np.all(np.isfinite(g2pp))
+    assert g2pp[0] == 0.0 and g2pp[2] == 0.0 and g2pp[4] == 0.0
+    assert g2pp[1] == pytest.approx(-g2pp[3], rel=1e-12)
+
+
 def test_g1() -> None:
     z = np.array([-1.0, 2.0])
     np.testing.assert_array_equal(gfuns.g1(z, G1.IDENTITY), z)

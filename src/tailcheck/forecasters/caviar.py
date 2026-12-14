@@ -38,9 +38,13 @@ def fit_sav(
     window: Arr, alpha: float, rng: np.random.Generator, n_random: int = 2000, n_best: int = 10
 ) -> SAVFit:
     """Check-loss estimate with random starts, the best ``n_best`` refined by Nelder-Mead."""
+    if len(window) < 2:
+        raise ValueError("CAViaR-SAV requires at least 2 observations")
     q0 = float(np.quantile(window[:N_INIT], alpha))
     qemp = float(np.quantile(window, alpha))
     mabs = float(np.mean(np.abs(window)))
+    if not (np.isfinite(mabs) and mabs > 0.0):
+        raise ValueError("CAViaR-SAV requires returns with positive mean absolute value")
 
     def obj(b: Arr) -> float:
         if not 0.0 <= b[1] < 1.0:
@@ -68,7 +72,7 @@ def fit_sav(
     assert best is not None
     b = np.asarray(best.x, dtype=np.float64)
     q = sav_path(b, window[:-1], q0)
-    hit = window <= q
+    hit = (window <= q) & (q < 0)
     ratio = float(np.mean(window[hit] / q[hit])) if hit.any() else 1.0
     return SAVFit(b, q0, max(1.0, ratio), float(best.fun))
 

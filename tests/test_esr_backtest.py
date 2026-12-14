@@ -86,8 +86,8 @@ def test_esr_too_few_hits_is_nan() -> None:
 
 @pytest.mark.parametrize(
     ("version", "c"),
-    [(1, 1e-7), (1, 1e-3), (3, 1e-3), (1, 1e7)],
-    ids=["tiny", "decimal-low-vol", "decimal-low-vol-v3", "currency"],
+    [(1, 1e-11), (1, 1e-7), (1, 1e-3), (3, 1e-3), (1, 1e7)],
+    ids=["sub-eps23", "tiny", "decimal-low-vol", "decimal-low-vol-v3", "currency"],
 )
 def test_esr_statistic_does_not_depend_on_scale(version: int, c: float) -> None:
     """A correct model must not be rejected because its returns are not in percent."""
