@@ -34,54 +34,69 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     bt = sub.add_parser("backtest", help="run all backtests on a CSV with columns r, q, e[, sigma]")
-    bt.add_argument("csv", type=Path)
-    bt.add_argument("--alpha", type=float, default=0.025)
-    bt.add_argument("--n-boot", type=int, default=2000, help="McNeil-Frey bootstrap size")
-    bt.add_argument("--seed", type=int, default=1)
+    bt.add_argument("csv", type=Path, help="input CSV with columns r, q, e (and optional sigma)")
+    bt.add_argument(
+        "--alpha",
+        type=float,
+        default=0.025,
+        help="tail probability level in (0, 1) (default: 0.025)",
+    )
+    bt.add_argument(
+        "--n-boot", type=int, default=2000, help="McNeil-Frey bootstrap size (default: 2000)"
+    )
+    bt.add_argument("--seed", type=int, default=1, help="random seed (default: 1)")
     bt.add_argument("--no-esr", action="store_true", help="skip the (slower) ESR regressions")
 
     data = sub.add_parser("data", help="download and cache public data")
     data_sub = data.add_subparsers(dest="action", required=True)
-    fetch = data_sub.add_parser("fetch")
-    fetch.add_argument("--config", type=Path, required=True)
+    fetch = data_sub.add_parser("fetch", help="download and verify study datasets (Binance + FRED)")
+    fetch.add_argument("--config", type=Path, required=True, help="path to study TOML config")
 
     study = sub.add_parser("study", help="forecaster study: run | report")
     study_sub = study.add_subparsers(dest="action", required=True)
-    sr = study_sub.add_parser("run")
-    sr.add_argument("--config", type=Path, required=True)
+    sr = study_sub.add_parser("run", help="run or resume forecast, backtest and compare stages")
+    sr.add_argument("--config", type=Path, required=True, help="path to study TOML config")
     sr.add_argument("--workers", type=int, default=None, help=WORKERS_HELP)
-    sr.add_argument("--force-new", action="store_true")
+    sr.add_argument(
+        "--force-new", action="store_true", help="delete existing run units and start over"
+    )
     sr.add_argument(
         "--stages",
         type=_stages,
         default=STAGES,
         help="comma-separated subset of " + ",".join(STAGES) + " (default: all)",
     )
-    srep = study_sub.add_parser("report")
-    srep.add_argument("--config", type=Path, required=True)
+    srep = study_sub.add_parser("report", help="aggregate finished study units into results/")
+    srep.add_argument("--config", type=Path, required=True, help="path to study TOML config")
     srep.add_argument("--allow-partial", action="store_true", help=PARTIAL_HELP)
 
     mc = sub.add_parser("mc", help="Monte Carlo size/power: run | report | boot-run | boot-report")
     mc_sub = mc.add_subparsers(dest="action", required=True)
-    mr = mc_sub.add_parser("run")
-    mr.add_argument("--config", type=Path, required=True)
+    mr = mc_sub.add_parser("run", help="run or resume Monte Carlo size/power simulations")
+    mr.add_argument("--config", type=Path, required=True, help="path to Monte Carlo TOML config")
     mr.add_argument("--workers", type=int, default=None, help=WORKERS_HELP)
-    mr.add_argument("--force-new", action="store_true")
-    mrep = mc_sub.add_parser("report")
-    mrep.add_argument("--config", type=Path, required=True)
+    mr.add_argument(
+        "--force-new", action="store_true", help="delete existing run units and start over"
+    )
+    mrep = mc_sub.add_parser("report", help="aggregate Monte Carlo units into results/")
+    mrep.add_argument("--config", type=Path, required=True, help="path to Monte Carlo TOML config")
     mrep.add_argument("--allow-partial", action="store_true", help=PARTIAL_HELP)
     mbr = mc_sub.add_parser("boot-run", help="bootstrap ESR size/power (configs/mc_esr_boot.toml)")
-    mbr.add_argument("--config", type=Path, required=True)
+    mbr.add_argument("--config", type=Path, required=True, help="path to bootstrap MC TOML config")
     mbr.add_argument("--workers", type=int, default=None, help=WORKERS_HELP)
-    mbr.add_argument("--force-new", action="store_true")
+    mbr.add_argument(
+        "--force-new", action="store_true", help="delete existing run units and start over"
+    )
     mbr.add_argument(
         "--max-minutes",
         type=float,
         default=None,
         help="start no new unit after this many minutes (rerun to resume)",
     )
-    mbrep = mc_sub.add_parser("boot-report")
-    mbrep.add_argument("--config", type=Path, required=True)
+    mbrep = mc_sub.add_parser("boot-report", help="aggregate bootstrap ESR MC units into results/")
+    mbrep.add_argument(
+        "--config", type=Path, required=True, help="path to bootstrap MC TOML config"
+    )
     mbrep.add_argument("--allow-partial", action="store_true", help=PARTIAL_HELP)
     return parser
 

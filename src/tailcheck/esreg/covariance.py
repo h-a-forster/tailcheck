@@ -196,7 +196,8 @@ def location_scale_fit(y: Arr, x: Arr) -> tuple[Arr, Arr]:
 def _density_iid(u: Arr, kq: int, h: float) -> float:
     """Koenker (1994) iid density at the quantile from the smallest-|u| residuals."""
     n = len(u)
-    pz = int(np.sum(np.abs(u) < _EPS23))
+    eps = _EPS23 * scale_of(u)
+    pz = int(np.sum(np.abs(u) < eps))
     hh = max(kq + 1, math.ceil(n * h))
     order = np.argsort(np.abs(u), kind="stable")
     ir = np.arange(pz + 1, min(hh + pz + 1, n - 1) + 1)  # 1-based ranks, as in the paper
@@ -211,7 +212,8 @@ def _density_nid(y: Arr, xq: Arr, alpha: float, h: float) -> Arr:
     b_hi = quantile_regression(y, xq, alpha + h)
     b_lo = quantile_regression(y, xq, alpha - h)
     dq = xq @ (b_hi - b_lo)
-    return np.maximum(0.0, 2 * h / (dq - _EPS23))
+    eps = _EPS23 * scale_of(y)
+    return np.maximum(0.0, 2 * h / (dq - eps))
 
 
 def _cdf_at_quantile(y: Arr, xq: Arr, xi: Arr) -> Arr:

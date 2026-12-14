@@ -44,6 +44,11 @@ def test_normal_reference() -> None:
 def test_draw_std_t_unit_variance() -> None:
     x = draw_std_t(np.random.default_rng(0), 8.0, 400_000)
     assert x.var() == pytest.approx(1.0, abs=0.01)
+    for bad_nu in (1.5, 2.0, math.inf, math.nan):
+        with pytest.raises(ValueError, match="nu"):
+            draw_std_t(np.random.default_rng(0), bad_nu, 10)
+        with pytest.raises(ValueError, match="nu"):
+            std_t_var_es(bad_nu, 0.025)
 
 
 def test_z_formulas_by_hand() -> None:
@@ -75,6 +80,31 @@ def test_validation() -> None:
         acerbi_szekely_z2([1.0], [-2.0], [-1.0], 0.05)  # e > q
     with pytest.raises(ValueError):
         mcneil_frey([1.0, 2.0], [-1.0, -1.0], [-2.0, -2.0], sigma=[1.0, -1.0])
+    with pytest.raises(ValueError, match="non-finite"):
+        acerbi_szekely_test(
+            [-3.0, 0.5, 0.5],
+            [-2.0, -2.0, -2.0],
+            [-2.5, -2.5, -2.5],
+            0.05,
+            lambda _rng, k: np.full((k, 3), np.nan),
+            n_sim=5,
+        )
+
+
+def test_mcneil_frey_all_zero_variance_resamples_is_undefined() -> None:
+    """When every bootstrap resample draws identical values (b == 0), p-value is nan."""
+    r = np.array([-3.0, -2.6, -2.2, 0.5])
+    q = np.full(4, -2.0)
+    e = np.full(4, -2.5)
+    # Find a seed whose single resample of size 3 picks the same element 3 times (prob 1/9)
+    for seed in range(200):
+        res = mcneil_frey(r, q, e, n_boot=1, seed=seed)
+        if res.details["n_boot"] == 0:
+            assert math.isnan(res.pvalue)
+            assert "zero variance" in res.details["reason"]
+            break
+    else:  # pragma: no cover
+        pytest.fail("did not hit a zero-variance single resample")
 
 
 def _normal_sim(t: int) -> object:

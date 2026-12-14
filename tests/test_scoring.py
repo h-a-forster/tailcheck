@@ -89,12 +89,19 @@ def test_mean_with_ci() -> None:
 
 def test_invalid_options_raise() -> None:
     x = np.arange(20.0)
+    df = pd.DataFrame({"a": x, "b": x[::-1]})
     with pytest.raises(ValueError):
         mean_with_ci(x, lags=-1)
     with pytest.raises(ValueError):
         mean_with_ci(x, level=2.0)
     with pytest.raises(ValueError):
-        model_confidence_set(pd.DataFrame({"a": x, "b": x[::-1]}), method="x")  # type: ignore[arg-type]
+        model_confidence_set(df, method="x")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="2 observations"):
+        model_confidence_set(pd.DataFrame({"a": [1.0], "b": [2.0]}))
+    with pytest.raises(ValueError, match="reps"):
+        model_confidence_set(df, reps=0)
+    with pytest.raises(ValueError, match="block_size"):
+        model_confidence_set(df, block_size=0)
 
 
 def test_mcs_keeps_best_model() -> None:

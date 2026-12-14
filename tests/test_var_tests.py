@@ -183,6 +183,20 @@ def test_basel_exact_and_non_standard() -> None:
     assert math.isnan(tl.plus_factor) and tl.zone == "green"
 
 
+def test_dq_scale_invariance() -> None:
+    """Rescaling returns and VaR together leaves the DQ statistic and rank unchanged."""
+    rng = np.random.default_rng(11)
+    n, alpha = 400, 0.025
+    r = rng.standard_normal(n)
+    q = -1.96 * (1.0 + 0.15 * rng.standard_normal(n))
+    base = dynamic_quantile(r, q, alpha, lags=4)
+    for c in (1e-12, 1e-6, 1e6, 1e12, 1e15):
+        scaled = dynamic_quantile(r * c, q * c, alpha, lags=4)
+        assert scaled.df == base.df
+        assert scaled.statistic == pytest.approx(base.statistic, rel=1e-10, abs=1e-10)
+        assert scaled.pvalue == pytest.approx(base.pvalue, rel=1e-10, abs=1e-10)
+
+
 def test_input_validation() -> None:
     with pytest.raises(ValueError):
         kupiec_pof([1.0, 2.0], [1.0], 0.01)
@@ -192,6 +206,10 @@ def test_input_validation() -> None:
         kupiec_pof([1.0], [1.0], 1.5)
     with pytest.raises(ValueError):
         dynamic_quantile(np.zeros(5), np.zeros(5), 0.01)
+    with pytest.raises(ValueError, match="thresholds"):
+        traffic_light(*_from_hits(np.zeros(250)), green_below=0.99, red_from=0.95)
+    with pytest.raises(ValueError, match="thresholds"):
+        traffic_light(*_from_hits(np.zeros(250)), green_below=0.0, red_from=0.99)
 
 
 def test_fast_size_kupiec_christoffersen() -> None:

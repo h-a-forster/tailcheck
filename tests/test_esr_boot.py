@@ -86,6 +86,58 @@ def test_build_boot_units_validation(tmp_path: Path) -> None:
         build_boot_units(load_config(_cfg(tmp_path, [{"mode": "warp", **base}] * 2)))
 
 
+def test_collect_boot_asym_crit_follows_level(tmp_path: Path) -> None:
+    """Asymptotic critical values in warp-speed summaries follow the configured level."""
+    from scipy import stats
+
+    from tailcheck.checkpoint import store_for
+    from tailcheck.study.runner import load_config
+
+    cfg_path = tmp_path / "cfg_01.toml"
+    out = (tmp_path / "run").as_posix()
+    cfg_path.write_text(
+        f'name = "boot-lvl"\nseed = 1\nlevel = 0.01\n\n'
+        f'[[cells]]\nmode = "warp"\ndgp = "garch-t5"\nn = 1000\nalpha = 0.025\n'
+        f"versions = [1, 3]\nreps = 2\n\n"
+        f'[run]\nworkers = 1\nchunk = 2\nout_dir = "{out}"\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(cfg_path)
+    store = store_for(cfg)
+    store.write(
+        "warp|garch-t5|1000|0.025|0",
+        {
+            "family": "esr_boot",
+            "mode": "warp",
+            "dgp": "garch-t5",
+            "n": 1000,
+            "alpha": 0.025,
+            "reps": 2,
+            "n_boot": 1,
+            "seconds_per_rep": 0.1,
+            "results": {
+                "esr_v1": {
+                    "t0": [1.0, 2.0],
+                    "t_star": [1.5, 2.5],
+                    "p_asym": [0.6, 0.3],
+                    "p_boot": [0.5, 0.5],
+                },
+                "esr_v3": {
+                    "t0": [-1.0, 0.5],
+                    "t_star": [-1.2, 0.2],
+                    "p_asym": [0.15, 0.69],
+                    "p_boot": [0.5, 0.5],
+                },
+            },
+        },
+    )
+    df = collect_boot(cfg_path)
+    v1 = df[df["test"] == "esr_v1"].iloc[0]
+    v3 = df[df["test"] == "esr_v3"].iloc[0]
+    assert v1["asym_crit"] == pytest.approx(stats.chi2.ppf(0.99, 2))
+    assert v3["asym_crit"] == pytest.approx(stats.norm.ppf(0.01))
+
+
 def test_keep_boot_stats_matches_pvalue() -> None:
     s = simulate("garch-t5", 1000, 0.025, np.random.default_rng(5))
     res = esr_backtest(s.r, s.e, 0.025, 3, n_boot=19, seed=2, _keep_boot_stats=True)

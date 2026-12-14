@@ -63,6 +63,23 @@ def test_gpd_exponential_limit() -> None:
     assert es == pytest.approx(var + 0.5)
 
 
+def test_gpd_and_caviar_edge_validation() -> None:
+    from tailcheck.forecasters.garch import GPDTail, _gpd_pwm
+
+    with pytest.raises(ValueError, match="tail_fraction"):
+        fit_gpd_tail(np.arange(100.0), 0.0)
+    with pytest.raises(ValueError, match="observations"):
+        fit_gpd_tail(np.arange(10.0), 0.1)
+    with pytest.raises(ValueError, match="degenerate"):
+        _gpd_pwm(np.zeros(20))
+    with pytest.raises(ValueError, match="infinite"):
+        gpd_var_es(
+            GPDTail(u=2.0, xi=1.2, beta=0.5, k=100, n=1000, method="pwm", capped=False), 0.01
+        )
+    with pytest.raises(ValueError, match="positive mean absolute"):
+        fit_sav(np.zeros(400), 0.025, np.random.default_rng(0), n_random=10, n_best=1)
+
+
 def test_caviar_recovers_sav_parameters() -> None:
     rng = np.random.default_rng(3)
     n, a = 3000, 0.05

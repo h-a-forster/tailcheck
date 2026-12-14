@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 from tailcheck.checkpoint import (
     RunResult,
@@ -250,7 +251,7 @@ def collect_boot(cfg_path: Path) -> pd.DataFrame:
         if mode == "warp":
             rate, crit = warp_rate(arr["t0"], arr["t_star"], level, lower)
             lo, hi = warp_interval(arr["t0"], arr["t_star"], level, lower, seed=n)
-            asym_crit = -1.6448536269514722 if lower else 5.991464547107979
+            asym_crit = float(stats.norm.ppf(level) if lower else stats.chi2.ppf(1.0 - level, 2))
             row |= {
                 "boot_rate": rate,
                 "boot_lo": lo,

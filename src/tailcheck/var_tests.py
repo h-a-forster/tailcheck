@@ -147,7 +147,9 @@ def dynamic_quantile(
     cols = [np.ones(t - lags)]
     cols += [h[lags - j : t - j] for j in range(1, lags + 1)]
     if include_var:
-        cols.append(qa[lags:])
+        q_col = qa[lags:]
+        q_scale = float(np.sqrt(np.mean(q_col * q_col)))
+        cols.append(q_col / q_scale if q_scale > 0.0 else q_col)
     x = np.column_stack(cols)
     beta, *_ = np.linalg.lstsq(x, y, rcond=None)
     fitted = x @ beta
@@ -193,6 +195,11 @@ def traffic_light(
     ``alpha = 0.01``; otherwise it is ``nan``.
     """
     alpha = check_alpha(alpha)
+    if not (0.0 < green_below < red_from < 1.0):
+        raise ValueError(
+            f"thresholds must satisfy 0 < green_below < red_from < 1, "
+            f"got green_below={green_below}, red_from={red_from}"
+        )
     h = hits(r, q)
     t, x = len(h), int(h.sum())
     c = float(stats.binom.cdf(x, t, alpha))

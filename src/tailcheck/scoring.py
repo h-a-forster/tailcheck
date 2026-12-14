@@ -144,13 +144,19 @@ def model_confidence_set(
 
     if not isinstance(losses, pd.DataFrame) or losses.shape[1] < 2:
         raise ValueError("losses must be a DataFrame with at least 2 model columns")
+    if len(losses) < 2:
+        raise ValueError("losses must have at least 2 observations")
     if not np.all(np.isfinite(losses.to_numpy(dtype=float))):
         raise ValueError("losses contain NaN or infinite values")
     if not 0 < size < 1:
         raise ValueError("size must be in (0, 1)")
+    if reps < 1:
+        raise ValueError("reps must be positive")
     if method not in ("R", "max"):
         raise ValueError("method must be 'R' or 'max'")
     bs = int(math.ceil(math.sqrt(len(losses)))) if block_size is None else int(block_size)
+    if bs < 1:
+        raise ValueError("block_size must be positive")
     mcs = MCS(
         losses.astype(float),
         size=size,
