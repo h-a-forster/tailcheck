@@ -55,7 +55,8 @@ def quantile_regression(y: ArrayLike, x: ArrayLike, tau: float) -> NDArray[np.fl
     res = optimize.linprog(c, A_eq=a_eq, b_eq=ya / sy, bounds=bounds, method="highs")
     if res.status != 0:
         raise RuntimeError(f"quantile regression LP failed: {res.message}")
-    return np.asarray(res.x[:k], dtype=np.float64) * sy / sx
+    out: NDArray[np.float64] = np.asarray(res.x[:k], dtype=np.float64) * sy / sx
+    return out
 
 
 def hall_sheather(n: int, tau: float, level: float = 0.05) -> float:

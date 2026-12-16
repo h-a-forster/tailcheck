@@ -11,7 +11,7 @@ import math
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from scipy import stats
@@ -32,7 +32,7 @@ class GJRParams:
     backcast: float
 
 
-def fit_gjr(window: Arr, dist: str) -> GJRParams:
+def fit_gjr(window: Arr, dist: Literal["normal", "t"]) -> GJRParams:
     """Fit a constant-mean GJR-GARCH(1,1) with ``arch`` (``dist`` 'normal' or 't')."""
     from arch import arch_model
 
@@ -78,7 +78,7 @@ class _GarchState:
 class _GarchBase:
     name = "garch"
     has_distribution = True
-    dist = "normal"
+    dist: Literal["normal", "t"] = "normal"
 
     def _fit_common(self, window: Arr) -> _GarchState:
         p = fit_gjr(window, self.dist)
@@ -143,7 +143,7 @@ class FilteredHS(_GarchBase):
     """GJR-GARCH(1,1) QMLE volatility times empirical quantile/tail mean of residuals."""
 
     name = "fhs"
-    dist = "normal"
+    dist: Literal["normal", "t"] = "normal"
 
     def _std_var_es(self, st: _GarchState, alpha: float) -> tuple[float, float]:
         return empirical_var_es(st.z, alpha)
@@ -238,7 +238,7 @@ class EVTPot(_GarchBase):
     """McNeil-Frey (2000): GPD fitted to the worst residuals of a GJR-GARCH(1,1) QMLE fit."""
 
     name = "evt-pot"
-    dist = "normal"
+    dist: Literal["normal", "t"] = "normal"
 
     def __init__(self, tail_fraction: float = 0.10) -> None:
         self.tail_fraction = tail_fraction

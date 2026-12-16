@@ -14,7 +14,7 @@ import tomllib
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -186,6 +186,16 @@ def forecast_unit(arg: dict[str, Any]) -> dict[str, object]:
     }
 
 
+def _as_esr_version(v: int) -> Literal[1, 2, 3]:
+    if v == 1:
+        return 1
+    if v == 2:
+        return 2
+    if v == 3:
+        return 3
+    raise ValueError(f"ESR version must be 1, 2, or 3; got {v}")
+
+
 def _wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]:
     if n == 0:
         return math.nan, math.nan
@@ -193,7 +203,9 @@ def _wilson(k: int, n: int, z: float = 1.959963984540054) -> tuple[float, float]
     den = 1 + z * z / n
     c = (p + z * z / (2 * n)) / den
     h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
-    return max(0.0, c - h), min(1.0, c + h)
+    lo = 0.0 if k == 0 else max(0.0, c - h)
+    hi = 1.0 if k == n else min(1.0, c + h)
+    return lo, hi
 
 
 def backtest_unit(arg: dict[str, Any]) -> dict[str, object]:
@@ -230,8 +242,9 @@ def backtest_unit(arg: dict[str, Any]) -> dict[str, object]:
     out["traffic_light"] = {"zone": tl.zone, "cumulative_probability": tl.cumulative_probability}
     nb = int(bt.get("esr_bootstrap", 0))
     for v in bt.get("esr_versions", [1, 2, 3]):
-        res = esr_backtest(r, e, alpha, int(v), q=q, n_boot=nb, seed=seed + int(v))
-        out[f"esr_v{v}"] = res.to_dict()
+        ver = _as_esr_version(int(v))
+        res = esr_backtest(r, e, alpha, ver, q=q, n_boot=nb, seed=seed + ver)
+        out[f"esr_v{ver}"] = res.to_dict()
     out["esr_v1_esback_g2pp"] = esr_backtest(
         r, e, alpha, 1, q=q, seed=seed + 1, _esreg_compat_g2pp=True
     ).to_dict()
