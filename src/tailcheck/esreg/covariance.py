@@ -123,19 +123,22 @@ def bandwidth_sj(x: ArrayLike, nbins: int = 20_000, max_exact: int = 10_000) -> 
     if n <= max_exact:
         dmax = float(xs[-1] - xs[0])  # equals max |x_i - x_j| exactly
         edges = np.linspace(0.0, dmax * (1 + 1e-12) + 1e-300, nbins + 1)
-        counts = _pair_distance_counts(xs, edges)
+        counts: Arr = _pair_distance_counts(xs, edges).astype(np.float64)
         mid = 0.5 * (edges[1:] + edges[:-1])
     else:
-        counts_f, mid = _binned_distance_counts(xs, nbins)
-        counts = counts_f
+        counts, mid = _binned_distance_counts(xs, nbins)
     keep = counts > 0
-    cnt, d = counts[keep].astype(np.float64), mid[keep]
+    cnt, d = counts[keep], mid[keep]
 
     def sdh(h: float) -> float:  # estimate of R(f'') = int f''^2
-        return (2 * (cnt * _phi4(d / h)).sum() + n * _phi4(np.zeros(1))[0]) / (n * (n - 1) * h**5)
+        return float(
+            (2 * (cnt * _phi4(d / h)).sum() + n * _phi4(np.zeros(1))[0]) / (n * (n - 1) * h**5)
+        )
 
     def tdh(h: float) -> float:  # estimate of -int f'' f''''
-        return (2 * (cnt * _phi6(d / h)).sum() + n * _phi6(np.zeros(1))[0]) / (n * (n - 1) * h**7)
+        return float(
+            (2 * (cnt * _phi6(d / h)).sum() + n * _phi6(np.zeros(1))[0]) / (n * (n - 1) * h**7)
+        )
 
     a = 1.24 * scale * n ** (-1 / 7)
     b = 1.23 * scale * n ** (-1 / 9)
@@ -146,7 +149,7 @@ def bandwidth_sj(x: ArrayLike, nbins: int = 20_000, max_exact: int = 10_000) -> 
     alph2 = 1.357 * (sdh(a) / td) ** (1 / 7)
 
     def eq(h: float) -> float:
-        return (c1 / sdh(alph2 * h ** (5 / 7))) ** (1 / 5) - h
+        return float((c1 / sdh(alph2 * h ** (5 / 7))) ** (1 / 5) - h)
 
     hmax = 1.144 * scale * n ** (-1 / 5)
     lo, hi = 0.1 * hmax, hmax
@@ -261,7 +264,7 @@ def _truncated_variance(
             f"{int(bad.sum())} non-finite truncated variances replaced by the 'ind' estimate"
         )
         v = np.where(bad, v_ind, v)
-    return v
+    return np.asarray(v, dtype=np.float64)
 
 
 def vcov_details(
@@ -320,7 +323,7 @@ def vcov_details(
     w_core = a * g1p + g2v
 
     def wmean(xa: Arr, xb: Arr, w: Arr) -> Arr:
-        return (xa * w[:, None]).T @ xb / n
+        return np.asarray((xa * w[:, None]).T @ xb / n, dtype=np.float64)
 
     l11_w = f * (g1p + g2v / a)
     l22_w = g2p.copy()

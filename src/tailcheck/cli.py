@@ -149,7 +149,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         mcneil_frey(r, q, e, sigma=sigma, n_boot=args.n_boot, seed=args.seed),
     ]
     if not args.no_esr:
-        results += [esr_backtest(r, e, a, v, q=q, seed=args.seed) for v in (1, 2, 3)]  # type: ignore[arg-type]
+        results += [esr_backtest(r, e, a, v, q=q, seed=args.seed) for v in (1, 2, 3)]
     tl = traffic_light(r, q, a)
     hits = int(np.sum(r <= q))
     print(f"n = {len(r)}, alpha = {a}, hits = {hits} (expected {a * len(r):.1f})")

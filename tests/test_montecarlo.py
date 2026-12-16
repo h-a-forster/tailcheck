@@ -42,8 +42,16 @@ def test_as_null_mean_zero() -> None:
 
 
 def test_wilson() -> None:
+    from tailcheck.study.runner import _wilson
+
     lo, hi = wilson(50, 1000)
     assert lo == pytest.approx(0.0381, abs=1e-3) and hi == pytest.approx(0.0653, abs=1e-3)
+    for fn in (wilson, _wilson):
+        for n in (10, 50, 100, 250, 500, 1000, 2000):
+            lo0, hi0 = fn(0, n)
+            assert lo0 == 0.0 and 0.0 < hi0 < 1.0
+            lon, hin = fn(n, n)
+            assert 0.0 < lon < 1.0 and hin == 1.0
 
 
 def _cfg(tmp: Path) -> Path:

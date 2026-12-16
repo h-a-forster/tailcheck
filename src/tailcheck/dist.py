@@ -32,7 +32,9 @@ def std_t_var_es(nu: float, alpha: float) -> tuple[float, float]:
     return s * ta, es
 
 
-def draw_std_t(rng: np.random.Generator, nu: float, size: int | tuple[int, ...]) -> NDArray:
+def draw_std_t(
+    rng: np.random.Generator, nu: float, size: int | tuple[int, ...]
+) -> NDArray[np.float64]:
     """Unit-variance Student-t draws."""
     if not (math.isfinite(nu) and nu > 2):
         raise ValueError("nu must be finite and exceed 2 for a unit-variance t")

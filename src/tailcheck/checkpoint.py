@@ -319,9 +319,9 @@ class UnitStore:
         _atomic_write_bytes(p, json.dumps(body, allow_nan=False).encode())
         return p
 
-    def read(self, unit_id: str) -> dict[str, object]:
+    def read(self, unit_id: str) -> dict[str, Any]:
         p = self.path(unit_id)
-        data: dict[str, object] = json.loads(p.read_text(encoding="utf-8"))
+        data: dict[str, Any] = json.loads(p.read_text(encoding="utf-8"))
         if not data.get("complete"):
             raise KeyError(f"unit {unit_id!r} is not complete")
         return data
@@ -331,7 +331,7 @@ class UnitStore:
         import io
 
         buf = io.BytesIO()
-        np.savez_compressed(buf, **arrays)
+        np.savez_compressed(buf, allow_pickle=False, **arrays)
         p = self.units_dir / f"{safe_id(unit_id)}.npz"
         _atomic_write_bytes(p, buf.getvalue())
         return p
