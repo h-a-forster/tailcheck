@@ -110,7 +110,7 @@ small sample, wrap it in a resume-on-failure loop keyed on exit code 3, and watc
 
 ## Status and next steps
 
-Updated: 2026-11-21.
+Updated: 2026-12-18.
 
 Done:
 - Scaffold, `docs/DESIGN.md`, research checks (FRED instead of Stooq; Binance ms->us
@@ -218,12 +218,27 @@ Done:
   `OPENBLAS_NUM_THREADS=1`: with it the three bootstrap fixtures take about 4 minutes each;
   without it the run did not finish in 14.5 minutes.
 
-- T* cause (2026-11-13, `scripts/esr_boot_tstar_cause.py`, REPORT 3.1): the v3 bootstrap
-  statistic is narrower because of the default (model-based, misspec) standard error; not the
-  refit, resampling or serial dependence, and not a tailcheck bug (it reproduces esreg). Not
-  the `max(y)` shift either: the `base_fixshift` arm leaves it unchanged. Which part of the
-  misspec terms acts is open. Default covariance unchanged; the two-sided v3 bootstrap (8.1%)
-  stays not recommended.
+- T* cause & alpha = 1% bootstrap study (2026-11-13, 2026-12-18;
+  `scripts/esr_boot_tstar_cause.py`, `scripts/esr_boot_misspec_decomp.py`,
+  `configs/mc_esr_boot_alpha1.toml`, REPORT 3.1-3.2, `docs/esreg-covariance.md`):
+  - Exact block-Schur decomposition `n Var(b_e0) = (C_22 - 2 A C_12 + A C_11 A') / S^2`
+    isolates the two misspecification terms driving v3 resample SE inflation: (1) the
+    strictly positive quadratic cross-term `-2 A C_12^{mis,xi}` (scaling as `|xi| Var(d)/alpha^3`,
+    with `Var(d)` 2.07-2.56x larger on resamples; removing either `Lambda_12` or `C_12^{mis}`
+    restores `sd(T*)/sd(T0)` to the `misspec=False` level, while keeping either alone does not),
+    and (2) `Lambda_22` Schur-complement instability (`2/alpha = 200` at 1%, 4/200 negative `S`
+    on resamples). `esr_backtest` flags indefinite `Lambda` in `details["warnings"]`, uses a
+    scale-invariant PD check on `cov_e`, and omits `pvalue_bootstrap_two_sided` for v3
+    (matching Bayer & Dimitriadis 2022 one-sided v3).
+  - Constant-forecast v3 ESR is supported via the intercept-only quantile equation
+    `(r - e) ~ 1 | 1` (forcing `iid`/`ind` covariance); v1/v2 remain undefined on constant
+    forecasts.
+  - Alpha = 1% bootstrap ESR study (`results/mc-esr-boot-alpha1/`, 250/250 units, 2,500 reps,
+    `docs/figures/esr_alpha1_and_misspec.png`): bootstrap fixes v1 oversizing at `garch-t5`,
+    n = 1000 (8.7% -> 4.8%); one-sided v3 bootstrap is oversized at n = 1000 (8.0% `garch-t5`,
+    10.3% `garch-normal`) from the `1/alpha^3` cross-term and recovers to nominal by n = 2000
+    (3.6%); constant-forecast v3 is nominal on `iid-t5` (3.5% boot vs 1.0% asym) and
+    `iid-normal` (3.7% asym).
 
 Re-running anything: resume from `runs/<name>/units/`; delete a run directory only to start
 over.

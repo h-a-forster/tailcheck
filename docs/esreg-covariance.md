@@ -132,7 +132,39 @@ the estimated `F - a`, so it is noise around 0 when the model is right. Its othe
 the bare `xi` in the misspecification parts of `C_21` and `C_22`, is the quantile on the
 shifted scale, about `-max(y)` for G2 types 1-3. Because `E[y I | x] = a eta` is not shift
 covariant, the SE then depends on `max(y)` even where the estimate does not (intercept-only
-ES). That dependence is small and is not why the bootstrap statistic of ESR v3 is narrower
-than the observed one: fixing the shift leaves it unchanged (REPORT 3.1). tailcheck uses the
-mathematically correct `-2/z^3` by default. The Monte Carlo (REPORT.md) reports the size of
-strict ESR under both variants so the practical effect is visible.
+ES). tailcheck uses the mathematically correct `-2/z^3` by default. The Monte Carlo
+(REPORT.md) reports the size of strict ESR under both variants so the practical effect is
+visible.
+
+## Block-Schur mechanism of v3 bootstrap SE inflation
+
+For the strict-intercept test (version 3, `ke = 1`), write `A = Lambda_21 Lambda_11^{-1}` and
+the scalar Schur complement `S = Lambda_22 - Lambda_21 Lambda_11^{-1} Lambda_12`. The `(2, 2)`
+block of `Lambda^{-1} C Lambda^{-1}` is exact:
+
+```
+n Var(b_e0) = (C_22 - 2 A C_12 + A C_11 A') / S^2
+```
+
+Under `misspec = TRUE` with `(G1, G2) = (0, -1/z)` and `d = F - a`, two misspecification terms
+inflate the ES-intercept SE systematically on row-bootstrap resamples:
+
+1. **Quadratic bias in `-2 A C_12`:** `Lambda_12 = mean[x_q G2'(eta) d / a]` is linear in `d`
+   with positive weight, while the leading shifted-scale term of `C_12` is
+   `C_12^{mis,xi} = mean[x_q G2(eta) G2'(eta) ((1 - a)/a^2) xi d]` with `xi < 0` (opposite sign
+   to `d`, magnified by `(1 - a)|xi| / a^2`). Their product `-2 A C_12^{mis,xi}` is therefore a
+   strictly positive quadratic form in `d` (scaling as `|xi| Var(d) / a^3`) whose expectation
+   is positive even when `E[d] = 0`. On a bootstrap resample, `Var(d)` is 2.2-2.6x larger than
+   on a sample because the parametric location-scale CDF and semiparametric quantile regression
+   diverge more under multinomial weights, inflating the median resample SE well above the
+   sample SE (and doubling it at `alpha = 1%`). Dropping either `Lambda_12` or `C_12^{mis}`
+   eliminates this inflation; keeping either alone does not.
+2. **Schur-complement instability in `Lambda_22`:** `Lambda_22 = G2'(eta) (1 - (2/a) mean[(xi/eta) d])`.
+   With `2/a = 80` at `alpha = 2.5%` and `200` at `alpha = 1%`, wider resample draws of `d`
+   occasionally drive `S` near or below zero. Because `S` is squared in `1/S^2`, a negative
+   `S` still yields positive `cov_e` with an exploded SE (`esr_backtest` flags an indefinite
+   `Lambda` in `details["warnings"]` without discarding valid `cov_e` fits, since in `v1` at
+   `alpha = 1%` the 2x2 `Lambda_22` block loses positive definiteness in ~20% of samples).
+
+Quantitative breakdown on paired sample/resample draws: `scripts/esr_boot_misspec_decomp.py`
+and `results/mc-esr-boot/misspec_decomp.json` (summarised in `REPORT.md` section 3.1).

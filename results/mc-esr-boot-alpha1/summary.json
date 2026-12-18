@@ -1,0 +1,25 @@
+{
+  "complete": true,
+  "expected": 250,
+  "done": 250,
+  "cells": 13,
+  "replications": 2500,
+  "config_hash": "9e17a8b8dd7589e5",
+  "run_manifest": {
+    "config_hash": "9e17a8b8dd7589e5",
+    "inputs": {
+      "tailcheck": "0.1.0"
+    },
+    "source_hash": "431739b45e850ded",
+    "versions": {
+      "python": "3.13.13",
+      "numpy": "2.5.4",
+      "scipy": "1.18.1",
+      "pandas": "3.1.0",
+      "arch": "8.0.0",
+      "tailcheck": "0.1.0"
+    },
+    "started": "2026-12-18T16:32:23+00:00",
+    "platform": "win32"
+  }
+}

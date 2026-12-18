@@ -1,0 +1,80 @@
+# Bootstrap ESR size and power at alpha = 1% across key DGPs (DESIGN section 6.1).
+# Warp-speed method (one bootstrap resample per replication; Giacomini, Politis and White
+# 2013), paired with the asymptotic test on the same replications.
+# Covers time-varying GARCH (t5 and normal), constant-forecast iid (normal and t5, exercising
+# the intercept-only v3 quantile equation), and three misspecified power DGPs (understated
+# scale, wrong tail shape, and unconditional constant-sigma forecasts on GARCH data).
+# Calibrated on 4 workers (OPENBLAS_NUM_THREADS=1): ~2.2 s/rep for [1, 3] at n = 1000,
+# ~4.0 s/rep at n = 2000, ~0.15 s/rep for constant-forecast [3] (~65 CPU-min, ~16 min wall).
+name = "mc-esr-boot-alpha1"
+seed = 20261218
+level = 0.05
+
+[[cells]]
+mode = "warp"
+dgp = "garch-t5"
+n = 1000
+alpha = 0.01
+versions = [1, 3]
+reps = 400
+
+[[cells]]
+mode = "warp"
+dgp = "garch-t5"
+n = 2000
+alpha = 0.01
+versions = [1, 3]
+reps = 250
+
+[[cells]]
+mode = "warp"
+dgp = "garch-normal"
+n = 1000
+alpha = 0.01
+versions = [1, 3]
+reps = 300
+
+[[cells]]
+mode = "warp"
+dgp = "iid-normal"
+n = 1000
+alpha = 0.01
+versions = [3]
+reps = 400
+
+[[cells]]
+mode = "warp"
+dgp = "iid-t5"
+n = 1000
+alpha = 0.01
+versions = [3]
+reps = 400
+
+[[cells]]
+mode = "warp"
+dgp = "scale-0.85"
+n = 1000
+alpha = 0.01
+versions = [1, 3]
+reps = 250
+
+[[cells]]
+mode = "warp"
+dgp = "normal-tails"
+n = 1000
+alpha = 0.01
+versions = [1, 3]
+reps = 250
+
+[[cells]]
+mode = "warp"
+dgp = "unconditional"
+n = 1000
+alpha = 0.01
+versions = [3]
+reps = 250
+
+[run]
+workers = 4
+chunk = 10
+out_dir = "runs/mc-esr-boot-alpha1"

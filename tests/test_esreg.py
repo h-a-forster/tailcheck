@@ -287,6 +287,35 @@ def test_v3_se_depends_on_the_internal_shift_only_through_misspec_terms() -> Non
     assert se(moved, True) / se(fit, True) - 1 > 0.05  # 12.7% on this sample
 
 
+def test_v3_block_schur_misspec_cross_term_is_positive() -> None:
+    """Block-Schur identity n*Var(b_e0) = (C22 - 2 A C12 + A C11 A') / S^2 and the positive
+    quadratic bias -2 A C12_mis_xi driving v3 resample SE inflation (docs/esreg-covariance.md)."""
+    from tailcheck.montecarlo.dgp import simulate
+
+    s = simulate("garch-t5", 1000, 0.025, np.random.default_rng(3))
+    fit = esreg(s.r - s.e, s.e, None, 0.025, early_stopping=0)
+    cov, info = vcov_details(fit, "nid", "scl_sp", True)
+    lam, cmat = info["lambda"], info["sigma"]
+    l11, l12, l22 = lam[:2, :2], lam[:2, 2:], float(lam[2, 2])
+    c11, c12, c22 = cmat[:2, :2], cmat[:2, 2:], float(cmat[2, 2])
+    a_vec = l12.T @ np.linalg.inv(l11)
+    schur = l22 - float((a_vec @ l12)[0, 0])
+    num = c22 - float((2 * a_vec @ c12)[0, 0]) + float((a_vec @ c11 @ a_vec.T)[0, 0])
+    assert len(s.r) * cov[2, 2] == pytest.approx(num / schur**2, rel=1e-12)
+
+    # Isolate the shifted-scale C12 misspecification term: -2 A C12_mis_xi > 0
+    bq, be = fit.coef_q.copy(), fit.coef_e.copy()
+    bq[0] -= fit.y_shift
+    be[0] -= fit.y_shift
+    xi, eta = fit.xq @ bq, fit.xe @ be
+    d = info["cdf"] - fit.alpha
+    g2v = gfuns.g2(eta, fit.g2)
+    g2p = gfuns.g2_prime(eta, fit.g2)
+    w_xi = g2v * g2p * ((1 - fit.alpha) / fit.alpha**2) * xi * d
+    c12_mis_xi = (fit.xq * w_xi[:, None]).T @ fit.xe / len(s.r)
+    assert float((-2 * a_vec @ c12_mis_xi)[0, 0]) > 0.0
+
+
 def test_intercept_only_forces_iid_ind() -> None:
     y = np.random.default_rng(6).standard_normal(2000)
     fit = esreg(y, None, None, 0.025, early_stopping=0)

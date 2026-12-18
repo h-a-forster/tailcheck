@@ -247,8 +247,8 @@ def test_bootstrap_v3_centred_at_estimate_lower_tail(monkeypatch: pytest.MonkeyP
     out = _scripted_bootstrap(monkeypatch, 3, [0.5], boots)
     # one-sided (lower tail): T* <= -0.6 only for -3 -> (1 + 1) / (5 + 1)
     assert out["pvalue_bootstrap"] == pytest.approx(2 / 6)
-    # two-sided: |T*| >= 0.6 for -3, 2, 1 -> (1 + 3) / 6
-    assert out["pvalue_bootstrap_two_sided"] == pytest.approx(4 / 6)
+    # two-sided |T*| bootstrap p-value is omitted for v3 (Bayer & Dimitriadis 2022 is one-sided)
+    assert "pvalue_bootstrap_two_sided" not in out
     # centring at 0 instead of 0.5 would give T* = 2, 2, 1, 7, 2.25 and p = 1/6;
     # the upper tail would give (1 + 4) / 6
     assert out["n_boot_failed"] == 0

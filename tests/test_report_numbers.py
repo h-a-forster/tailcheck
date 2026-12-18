@@ -460,3 +460,54 @@ def test_study_tables_match_results() -> None:
             assert abs(pooled_rate - float(cell.rstrip("%"))) < 5e-3
         checked_44 += 1
     assert checked_44 == 5
+
+
+def test_alpha1_bootstrap_and_misspec_decomp_match_results() -> None:
+    report = (ROOT / "REPORT.md").read_text(encoding="utf-8")
+    sec32 = report.split("### 3.2 Misspecification mechanism", 1)[1].split(
+        "## 4. Study results", 1
+    )[0]
+
+    # Figure exists and is non-trivial
+    fig = ROOT / "docs" / "figures" / "esr_alpha1_and_misspec.png"
+    assert fig.is_file() and fig.stat().st_size > 50_000
+
+    # Check the 13-row alpha=1% bootstrap table against results/mc-esr-boot-alpha1/size_power.csv
+    df = pd.read_csv(ROOT / "results" / "mc-esr-boot-alpha1" / "size_power.csv")
+    checked = 0
+    for cells in _md_rows(sec32):
+        if len(cells) != 7 or cells[0] == "test":
+            continue
+        tname = "esr_v1" if "v1" in cells[0] else "esr_v3"
+        dgp = cells[1].split(" ", 1)[0]
+        n, reps = int(cells[2]), int(cells[3])
+        row = df[(df["test"] == tname) & (df["dgp"] == dgp) & (df["n"] == n)].iloc[0]
+        assert int(row["reps"]) == reps
+        for prefix, cell in (("asym", cells[4]), ("boot", cells[5])):
+            rate, lo, hi = (float(x) for x in re.findall(r"[\d.]+", cell))
+            assert abs(row[f"{prefix}_rate"] - rate) <= 5e-4 + 1e-12, (tname, dgp, n, prefix)
+            assert abs(row[f"{prefix}_lo"] - lo) <= 5e-4 + 1e-12 or (
+                lo == 0 and row[f"{prefix}_lo"] < 5e-4
+            )
+            assert abs(row[f"{prefix}_hi"] - hi) <= 5e-4 + 1e-12
+        b_crit, a_crit = (float(x) for x in re.findall(r"-?[\d.]+", cells[6]))
+        assert abs(row["boot_crit"] - b_crit) <= 5e-4 + 1e-12
+        assert abs(row["asym_crit"] - a_crit) <= 5e-4 + 1e-12
+        checked += 1
+    assert checked == 13
+
+    # Check key decomposition numbers against results/mc-esr-boot/misspec_decomp.json
+    decomp = json.loads((ROOT / "results" / "mc-esr-boot" / "misspec_decomp.json").read_text())
+    flat = " ".join(sec32.split())
+    d025 = decomp["designs"]["garch-t5-025"]
+    d01 = decomp["designs"]["garch-t5-01"]
+    assert f"+{d025['numerator_decomposition']['all']['sample']['median_cross_mis_xi']:.3f}" in flat
+    assert (
+        f"+{d025['numerator_decomposition']['all']['resample']['median_cross_mis_xi']:.3f}" in flat
+    )
+    assert f"+{d01['numerator_decomposition']['all']['sample']['median_cross_mis_xi']:.3f}" in flat
+    assert (
+        f"+{d01['numerator_decomposition']['all']['resample']['median_cross_mis_xi']:.3f}" in flat
+    )
+    assert f"{d01['schur_stability']['base']['resample_nonpos']} of {d01['reps']}" in flat
+    assert f"{d01['arms']['base']['sd_Tstar_over_sd_T0'][0]:.3f}" in flat

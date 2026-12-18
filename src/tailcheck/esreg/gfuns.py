@@ -103,5 +103,5 @@ def g2_prime_prime(z: Arr, kind: G2) -> Arr:
         if kind == G2.LOGISTIC:
             ez = np.exp(-np.abs(z))
             sign = np.where(z >= 0.0, -1.0, 1.0)
-            return sign * ez * (1.0 - ez) / (1.0 + ez) ** 3
+            return np.asarray(sign * ez * (1.0 - ez) / (1.0 + ez) ** 3, dtype=np.float64)
         return np.exp(z)

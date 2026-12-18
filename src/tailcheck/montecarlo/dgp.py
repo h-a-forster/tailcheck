@@ -16,7 +16,7 @@ from numpy.typing import NDArray
 from tailcheck.dist import draw_std_t, normal_var_es, std_t_var_es
 
 Arr = NDArray[np.float64]
-SIZE_DGPS = ("iid-t5", "garch-t5", "iid-normal")
+SIZE_DGPS = ("iid-t5", "garch-t5", "iid-normal", "garch-normal")
 POWER_DGPS = ("scale-0.85", "scale-0.70", "normal-tails", "unconditional")
 OMEGA, A1, B1, NU = 0.05, 0.10, 0.85, 5.0
 BURN = 500
@@ -31,17 +31,27 @@ class Sample:
     law: str  # standardized law of the forecast distribution
 
 
-def garch_t5(n: int, rng: np.random.Generator) -> tuple[Arr, Arr]:
-    """GARCH(1,1) with omega 0.05, alpha 0.10, beta 0.85 and standardized t5 shocks."""
-    z = draw_std_t(rng, NU, n + BURN)
-    r = np.empty(n + BURN)
-    s2 = np.empty(n + BURN)
+def _garch_path(z: Arr) -> tuple[Arr, Arr]:
+    """Simulate GARCH(1,1) with omega 0.05, alpha 0.10, beta 0.85 from standardized shocks."""
+    m = len(z)
+    r = np.empty(m)
+    s2 = np.empty(m)
     s2[0] = OMEGA / (1 - A1 - B1)
     r[0] = math.sqrt(s2[0]) * z[0]
-    for t in range(1, n + BURN):
+    for t in range(1, m):
         s2[t] = OMEGA + A1 * r[t - 1] ** 2 + B1 * s2[t - 1]
         r[t] = math.sqrt(s2[t]) * z[t]
     return r[BURN:], np.sqrt(s2[BURN:])
+
+
+def garch_t5(n: int, rng: np.random.Generator) -> tuple[Arr, Arr]:
+    """GARCH(1,1) with omega 0.05, alpha 0.10, beta 0.85 and standardized t5 shocks."""
+    return _garch_path(draw_std_t(rng, NU, n + BURN))
+
+
+def garch_normal(n: int, rng: np.random.Generator) -> tuple[Arr, Arr]:
+    """GARCH(1,1) with omega 0.05, alpha 0.10, beta 0.85 and standard normal shocks."""
+    return _garch_path(rng.standard_normal(n + BURN))
 
 
 def simulate(dgp: str, n: int, alpha: float, rng: np.random.Generator) -> Sample:
@@ -53,6 +63,10 @@ def simulate(dgp: str, n: int, alpha: float, rng: np.random.Generator) -> Sample
         qn, en = normal_var_es(alpha)
         ones = np.ones(n)
         return Sample(rng.standard_normal(n), qn * ones, en * ones, ones, "normal")
+    if dgp == "garch-normal":
+        qn, en = normal_var_es(alpha)
+        r, s = garch_normal(n, rng)
+        return Sample(r, qn * s, en * s, s, "normal")
     r, s = garch_t5(n, rng)
     if dgp == "garch-t5":
         return Sample(r, qt * s, et * s, s, "t5")

@@ -32,6 +32,10 @@ def test_simulate_forecast_sets() -> None:
     assert n.law == "normal"
     v = simulate("unconditional", 100, 0.025, rng)
     assert np.all(v.q == qt) and np.all(v.sigma == 1)
+    gn = simulate("garch-normal", 100, 0.025, rng)
+    np.testing.assert_allclose(gn.q / gn.sigma, qn)
+    np.testing.assert_allclose(gn.e / gn.sigma, en)
+    assert gn.law == "normal" and np.ptp(gn.sigma) > 0
     with pytest.raises(ValueError):
         simulate("nope", 10, 0.025, rng)
 

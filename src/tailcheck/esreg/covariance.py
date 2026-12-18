@@ -204,6 +204,8 @@ def _density_iid(u: Arr, kq: int, h: float) -> float:
     hh = max(kq + 1, math.ceil(n * h))
     order = np.argsort(np.abs(u), kind="stable")
     ir = np.arange(pz + 1, min(hh + pz + 1, n - 1) + 1)  # 1-based ranks, as in the paper
+    if len(ir) < 2:
+        return math.nan
     ord_resid = np.sort(u[order[ir - 1]])
     xt = ir / (n - kq)
     slope = quantile_regression(ord_resid, np.column_stack([np.ones(len(xt)), xt]), 0.5)[1]

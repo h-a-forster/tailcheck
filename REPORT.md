@@ -3,7 +3,8 @@
 Generated 2026-10-23 and 2026-10-24 from the committed files under `results/`; section 3.1
 dates from 2026-10-24 (its T* paragraph from 2026-11-13) and the units note in section 2.2
 from 2026-11-06; the full-profile Monte Carlo (section 3.0) was run 2026-11-13 and added
-2026-11-21. Every number below
+2026-11-21; the misspecification block-Schur decomposition, constant-forecast v3 support,
+and alpha = 1% bootstrap study (section 3.2) were added 2026-12-18. Every number below
 comes from those files; the commands that rebuild them are at the end.
 
 **Summary.**
@@ -376,11 +377,12 @@ estimated).
   distribution. Its 5% quantile (-1.06 and -1.28) is close to T0's, which is what the size of
   the one-sided test depends on; the narrowing sits in the upper tail (95% quantile 1.79
   against 2.20 at n = 1000, 1.67 against 2.02 at n = 2000).
-- **The upper-tail mismatch breaks the two-sided v3 bootstrap.** `pvalue_bootstrap_two_sided`
-  compares |T0| with |T*|. Its warp-speed size is 8.1% at n = 1000 (interval 5.8-10.9%, excludes
-  5%) and 7.2% at n = 2000 (4.5-11.8%), against 6.7% and 6.3% for the asymptotic two-sided test
-  on the same replications. These two rates come from the stored statistics of the cells
-  above. Do not use the two-sided value.
+- **The upper-tail mismatch breaks the two-sided v3 bootstrap.** Comparing |T0| with |T*|
+  gave a warp-speed size of 8.1% at n = 1000 (interval 5.8-10.9%, excludes 5%) and 7.2% at
+  n = 2000 (4.5-11.8%), against 6.7% and 6.3% for the asymptotic two-sided test on the same
+  replications (and 15.5% at alpha = 1%; section 3.2). Matching Bayer & Dimitriadis (2022),
+  where v3 is a one-sided test (`alternative = "less"`), `esr_backtest` now omits
+  `pvalue_bootstrap_two_sided` and returns only the one-sided `pvalue_bootstrap`.
 - **Why T* is narrower: the default standard error** (2026-11-13;
   `scripts/esr_boot_tstar_cause.py`, `results/mc-esr-boot/tstar_cause.json`; 800 null
   replications of the v3 n = 1000 cell and 400 of the same GARCH with normal shocks, seed
@@ -410,16 +412,16 @@ estimated).
      contribute too. Swapping only the truncated-variance estimator (`ind`, `scl_N`) or the
      sparsity (`iid`) changes nothing (paired 0.98-1.00).
 
-  Which part of the misspecification terms acts on resamples is not identified. It is not the
-  internal shift: as in esreg's `vcovA`, these terms multiply the estimated F - alpha by the
-  quantile on the shifted scale, xi - max(y), so the SE depends on max(y) although the v3
-  estimate does not (`test_v3_se_depends_on_the_internal_shift_only_through_misspec_terms`), and
-  a resample misses the sample maximum in 38% of draws (median gap 0.97). But giving every
-  resample fit the sample's shift (arm `base_fixshift`) leaves the ratio at 0.88 (0.79-0.97),
-  paired 0.992 (0.990-0.994); where the maximum is missed, the shift moves the SE by a median
-  1.2% (90th percentile 7.1%). One candidate is the estimated F - alpha itself, whose mean is
-  0.00077 on resamples against 0.00027 on samples (the location-scale CDF at the fitted
-  quantile; repeated rows may sit on it), but that is not tested.
+  Section 3.2 pins down the exact misspecification terms responsible (`-2 A C_12^{mis,xi}`
+  and the `Lambda_22` Schur complement). The internal shift itself is not the trigger: as in
+  esreg's `vcovA`, these terms multiply the estimated F - alpha by the quantile on the shifted
+  scale, xi - max(y), so the SE depends on max(y) although the v3 estimate does not
+  (`test_v3_se_depends_on_the_internal_shift_only_through_misspec_terms`), and a resample
+  misses the sample maximum in 38% of draws (median gap 0.97). Giving every resample fit the
+  sample's shift (arm `base_fixshift`) leaves the ratio at 0.88 (0.79-0.97), paired 0.992
+  (0.990-0.994); where the maximum is missed, the shift moves the SE by a median 1.2% (90th
+  percentile 7.1%). Instead, the variance of `d = F - alpha` itself more than doubles on
+  resamples, driving the positive quadratic cross-term `-2 A C_12^{mis,xi}` (section 3.2).
 
   So T* is narrower because the default model-based SE relates to the estimate differently on
   a resample than on a sample; the resampling and refitting are not at fault (they match
@@ -473,6 +475,85 @@ tiny losses move the coefficients by up to 0.056 (the quantile intercept, in the
 with the largest p-value gap, where the quantile coefficients moved more than the ES
 coefficients), the ES coefficients by up to 0.044, and the p-value by up to 0.057. Neither implementation is wrong; strict-ESR
 p-values carry this optimisation noise of a few hundredths in rare cases.
+
+### 3.2 Misspecification mechanism and bootstrap ESR at alpha = 1%
+
+**Which misspecification terms narrow T*.** For version 3 (`ke = 1`), writing
+`A = Lambda_21 Lambda_11^{-1}` and the scalar Schur complement
+`S = Lambda_22 - Lambda_21 Lambda_11^{-1} Lambda_12` gives the exact block-Schur identity
+`n Var(b_e0) = (C_22 - 2 A C_12 + A C_11 A') / S^2` (`docs/esreg-covariance.md`).
+A paired sample/resample decomposition (`scripts/esr_boot_misspec_decomp.py`, seed 20261218,
+`results/mc-esr-boot/misspec_decomp.json`; 400 replications of `garch-t5` at alpha = 2.5%,
+200 of `garch-normal` at 2.5%, and 200 of `garch-t5` at 1%, all n = 1000) isolates two
+terms of `misspec = True`:
+
+1. **Quadratic bias in `-2 A C_12^{mis,xi}` (drives systematic resample SE inflation).**
+   `Lambda_12 = mean[x_q G2'(eta) d / alpha]` is linear in `d = F - alpha` with positive
+   weight, while the leading shifted-scale term of `C_12` is
+   `C_12^{mis,xi} = mean[x_q G2(eta) G2'(eta) ((1 - alpha)/alpha^2) xi d]` with `xi < 0`.
+   Their product `-2 A C_12^{mis,xi}` is therefore a strictly positive quadratic form in `d`
+   scaling as `|xi| Var(d) / alpha^3`: even under correct specification (`E[d] = 0`), it
+   inflates the SE in proportion to `Var(d)`. On row-bootstrap resamples, `Var(d)` is
+   2.07-2.56x larger than on samples (the parametric location-scale CDF and semiparametric
+   quantile regression diverge more under multinomial weights). Relative to the baseline
+   numerator `C_22^{base}`, median `-2 A C_12^{mis,xi}` jumps from +0.189 (mean +0.432) on
+   samples to +0.403 (mean +0.945) on resamples at `garch-t5`, alpha = 2.5% (and from +0.513
+   to +1.306, mean +3.628, at alpha = 1%, where median `SE_base / SE_nomis` rises from 1.246
+   to 1.682, and 1.846 in the upper tail). All other numerator misspecification terms stay
+   small (median <= 0.12). In leave-one-out / add-one-in ablations, removing either
+   `Lambda_12` or `C_12^{mis}` restores `sd(T*) / sd(T0)` to the `misspec = False` level
+   (0.947 and 0.960 vs 0.955 at 2.5%, against 0.882 default; 0.793 and 0.867 vs 0.863 at 1%,
+   against 0.605 default), whereas keeping either term alone (`only_l12` 1.005 / 0.874,
+   `only_c12` 0.955 / 0.863) causes no compression.
+2. **Schur-complement instability in `Lambda_22` (drives SE* tail explosions).**
+   `Lambda_22 = G2'(eta) (1 - (2/alpha) mean[(xi/eta) d])`. At alpha = 1% (`2/alpha = 200`),
+   wider resample draws of `d` drive `S` negative in 4 of 200 `garch-t5` resamples (min
+   `S / Lambda_22^{nomis} = -1.878`), exploding `rms(SE*) / sd(b* - b_hat)` to 46.8 (vs 1.16
+   without misspec terms). Because `S` is squared in `Lambda^{-1} C Lambda^{-1}`, a negative
+   `S` still yields a positive-definite `cov_e`; `esr_backtest` now flags an indefinite
+   `Lambda` in `details["warnings"]` (without discarding valid `cov_e` fits, since in `v1` at
+   alpha = 1% the 2x2 `Lambda_22` block loses positive definiteness in ~20% of samples).
+
+**Bootstrap ESR at alpha = 1% and constant-forecast v3.** Configuration
+`configs/mc_esr_boot_alpha1.toml` (seed 20261218, 250/250 units, 0 failures, 2,500 warp-speed
+replications across 8 DGPs; `results/mc-esr-boot-alpha1/size_power.csv`, visualised with the
+ablation in `docs/figures/esr_alpha1_and_misspec.png`). Constant-forecast DGPs (`iid-normal`,
+`iid-t5`, `unconditional`) exercise the new intercept-only v3 quantile equation
+`(r - e) ~ 1 | 1` (forcing `iid`/`ind` covariance).
+
+| test | DGP | n | reps | asymptotic | bootstrap | crit (boot / asym) |
+|---|---|---|---|---|---|---|
+| strict ESR (v1) | garch-t5 (size) | 1000 | 400 | 0.087 [0.064, 0.119] | 0.048 [0.022, 0.092] | 9.017 / 5.991 |
+| strict ESR (v1) | garch-t5 (size) | 2000 | 250 | 0.068 [0.043, 0.106] | 0.072 [0.032, 0.136] | 5.625 / 5.991 |
+| strict ESR (v1) | garch-normal (size) | 1000 | 300 | 0.040 [0.023, 0.069] | 0.037 [0.010, 0.083] | 6.261 / 5.991 |
+| strict ESR (v1) | normal-tails (power) | 1000 | 250 | 0.204 [0.159, 0.258] | 0.088 [0.008, 0.412] | 7.839 / 5.991 |
+| strict ESR (v1) | scale-0.85 (power) | 1000 | 250 | 0.064 [0.040, 0.101] | 0.068 [0.024, 0.152] | 5.856 / 5.991 |
+| ESR v3 (one-sided) | garch-t5 (size) | 1000 | 400 | 0.000 [0.000, 0.010] | 0.080 [0.048, 0.122] | -0.792 / -1.645 |
+| ESR v3 (one-sided) | garch-t5 (size) | 2000 | 250 | 0.000 [0.000, 0.015] | 0.036 [0.008, 0.072] | -1.013 / -1.645 |
+| ESR v3 (one-sided) | garch-normal (size) | 1000 | 300 | 0.000 [0.000, 0.013] | 0.103 [0.060, 0.160] | -0.520 / -1.645 |
+| ESR v3 (one-sided) | iid-normal (size) | 1000 | 400 | 0.037 [0.023, 0.061] | 0.077 [0.045, 0.107] | -1.332 / -1.645 |
+| ESR v3 (one-sided) | iid-t5 (size) | 1000 | 400 | 0.010 [0.004, 0.025] | 0.035 [0.018, 0.075] | -1.246 / -1.645 |
+| ESR v3 (one-sided) | normal-tails (power) | 1000 | 250 | 0.296 [0.243, 0.355] | 0.800 [0.708, 0.856] | -0.645 / -1.645 |
+| ESR v3 (one-sided) | scale-0.85 (power) | 1000 | 250 | 0.076 [0.049, 0.116] | 0.404 [0.272, 0.564] | -0.830 / -1.645 |
+| ESR v3 (one-sided) | unconditional (power) | 1000 | 250 | 0.108 [0.075, 0.153] | 0.192 [0.108, 0.268] | -1.238 / -1.645 |
+
+![ESR v3 misspecification ablation and alpha = 1% bootstrap calibration](docs/figures/esr_alpha1_and_misspec.png)
+
+- **Strict ESR (v1) at alpha = 1%:** the bootstrap brings `garch-t5`, n = 1000 down from
+  8.7% (interval excludes 5%) to 4.8% [2.2, 9.2], and keeps `garch-normal` at 3.7% and
+  `garch-t5`, n = 2000 at 7.2% (interval covers 5%). Against `scale-0.85` at n = 1000, v1
+  has almost no power (6.4% asymptotic, 6.8% bootstrap).
+- **ESR v3 at alpha = 1% needs n >= 2,000 (~20 expected exceedances) for the bootstrap.**
+  At n = 1000 (10 expected exceedances), the `1/alpha^3` amplification of `-2 A C_12^{mis,xi}`
+  compresses the bootstrap critical value to -0.52 (`garch-normal`) and -0.79 (`garch-t5`),
+  pushing one-sided bootstrap size to 10.3% [6.0, 16.0] (`garch-normal`, excludes 5%) and
+  8.0% [4.8, 12.2] (`garch-t5`). By n = 2000 (`garch-t5`), bootstrap size returns to 3.6%
+  [0.8, 7.2] (against 0.0% asymptotically). On constant forecasts (`iid-t5` and `iid-normal`),
+  `d = O(1/n)` eliminates the cross-term bias: `iid-t5` moves from 1.0% asymptotic to 3.5%
+  bootstrap, `iid-normal` is already nominal asymptotically (3.7%, bootstrap 7.7% covering
+  5%), and `unconditional` rejects 10.8% asymptotically and 19.2% with bootstrap. Power at
+  n = 1000 rises from 29.6% to 80.0% (`normal-tails`) and 7.6% to 40.4% (`scale-0.85`),
+  though those gains partly reflect the mild n = 1000 oversizing.
 
 ## 4. Study results
 
@@ -590,8 +671,9 @@ Per-regime tests (Kupiec, strict ESR, ESR v3, FZ0, Acerbi-Szekely) are in
   full-profile Monte Carlo (section 3.0; 1,000 replications per ESR size cell, one null DGP,
   `garch-t5`) shows the asymptotic strict ESR test oversized at the study's sample sizes
   (n = 1,400-2,100: about 7-8% at 5%), so the study's strict-ESR column overstates evidence
-  against the forecasts somewhat, and its v3 column understates it. The bootstrap ESR study
-  (section 3.1) covers one level (2.5%), one null DGP and n = 1000/2000.
+  against the forecasts somewhat, and its v3 column understates it. The bootstrap ESR studies
+  (sections 3.1 and 3.2) cover alpha = 2.5% and 1% across GARCH and iid DGPs (true forecasts);
+  estimated forecasts remain unmeasured.
 - **One sample period.** 2021-2026 contains several stress episodes but is one realisation;
   the results are not a general ranking of the forecasters.
 - **Data revisions.** FRED serves only the most recent 10 years of SP500, so a rerun after
@@ -632,6 +714,11 @@ uv run tailcheck mc boot-run    --config configs/mc_esr_boot.toml --workers 3 --
 uv run tailcheck mc boot-report --config configs/mc_esr_boot.toml
 # section 3.1, why T* is narrower (about 2 CPU-hours; rerun to resume)
 uv run python scripts/esr_boot_tstar_cause.py --workers 4
+# section 3.2, misspecification block-Schur decomposition (~2.5 min wall on 4 workers)
+uv run python scripts/esr_boot_misspec_decomp.py --workers 4
+# section 3.2, alpha = 1% bootstrap ESR study (~20 min wall on 4 workers)
+uv run tailcheck mc boot-run    --config configs/mc_esr_boot_alpha1.toml --workers 4
+uv run tailcheck mc boot-report --config configs/mc_esr_boot_alpha1.toml
 # esback on null data (Node 20+; steps in scripts/esback_null/esback_null.py)
 ```
 

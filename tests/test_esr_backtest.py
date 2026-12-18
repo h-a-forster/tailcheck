@@ -104,8 +104,8 @@ def test_esr_invalid_options_raise() -> None:
             esr_backtest(r, e, 0.025, **bad)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
-def test_esr_constant_forecasts_are_undefined(version: int) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_esr_constant_forecasts_are_undefined_for_v1_v2(version: int) -> None:
     n = len(FC)
     res = esr_backtest(
         FC.r.to_numpy(),
@@ -116,6 +116,76 @@ def test_esr_constant_forecasts_are_undefined(version: int) -> None:
         seed=1,
     )
     assert math.isnan(res.pvalue) and "constant" in res.details["reason"]
+
+
+def test_esr_v3_constant_forecast_uses_intercept_only_quantile() -> None:
+    """Version 3 handles constant forecasts via an intercept-only quantile equation (r-e)~1|1."""
+    n = len(FC)
+    r = FC.r.to_numpy()
+    e_const = np.full(n, -2.7)
+    res = esr_backtest(r, e_const, 0.025, 3, seed=1)
+    assert math.isfinite(res.statistic) and 0.0 <= res.pvalue <= 1.0
+    assert res.alternative == "less" and res.df is None
+    assert res.details["intercept_only_q"] is True
+    assert len(res.details["coef_q"]) == 1 and len(res.details["coef_e"]) == 1
+    assert len(res.details["se_q"]) == 1 and len(res.details["se_e"]) == 1
+    assert res.details["sparsity"] == "iid" and res.details["sigma_est"] == "ind"
+
+
+def test_esr_v3_constant_forecast_matches_remark_210_and_directionality() -> None:
+    """With misspec=False the intercept-only SE equals DB (2019) Remark 2.10 exactly."""
+    rng = np.random.default_rng(17)
+    n, a = 2000, 0.025
+    r = rng.standard_normal(n)
+    # True normal ES at 2.5% is about -2.3378
+    under = esr_backtest(r, np.full(n, -1.0), a, 3, misspec=False, seed=1)
+    over = esr_backtest(r, np.full(n, -5.0), a, 3, misspec=False, seed=1)
+    assert under.statistic < -5.0 and under.pvalue < 1e-6
+    assert over.statistic > 5.0 and over.pvalue > 0.9999
+
+    # Closed-form Remark 2.10 ES variance: (v / a + (1 - a) / a * (q - e)^2) / n
+    y = r - (-1.0)
+    q_hat = under.details["coef_q"][0]
+    e_hat = under.details["coef_e"][0]
+    neg = (y - q_hat)[y - q_hat <= 0]
+    v = float(np.var(neg, ddof=1))
+    expected_se = math.sqrt((v / a + (1 - a) / a * (q_hat - e_hat) ** 2) / n)
+    assert under.details["se_e"][0] == pytest.approx(expected_se, rel=1e-7)
+
+
+@pytest.mark.parametrize("c", [1e-7, 1e-3, 1e7], ids=["tiny", "decimal", "currency"])
+def test_esr_v3_constant_forecast_scale_and_shift_invariance(c: float) -> None:
+    rng = np.random.default_rng(23)
+    r = rng.standard_normal(800)
+    e = np.full(800, -2.3)
+    base = esr_backtest(r, e, 0.025, 3, seed=2)
+    scaled = esr_backtest(r * c, e * c, 0.025, 3, seed=2)
+    shifted = esr_backtest(r + 5.0, e + 5.0, 0.025, 3, seed=2)
+    assert scaled.statistic == pytest.approx(base.statistic, rel=1e-2)
+    assert shifted.statistic == pytest.approx(base.statistic, rel=1e-3)
+    assert shifted.pvalue == pytest.approx(base.pvalue, abs=1e-4)
+
+
+def test_esr_v3_constant_forecast_bootstrap_and_edge_cases() -> None:
+    rng = np.random.default_rng(29)
+    r = rng.standard_normal(600)
+    e = np.full(600, -2.3)
+    b1 = esr_backtest(r, e, 0.025, 3, n_boot=19, seed=5, _also_esback_g2pp=True)
+    b2 = esr_backtest(r, e, 0.025, 3, n_boot=19, seed=5)
+    assert b1.details["n_boot_failed"] == 0
+    assert b1.details["pvalue_bootstrap"] == b2.details["pvalue_bootstrap"]
+    assert 0.0 < b1.details["pvalue_bootstrap"] <= 1.0
+    assert math.isfinite(b1.details["pvalue_esback_g2pp"])
+
+    # Constant r and constant e -> zero-variance response returns nan cleanly
+    zero_var = esr_backtest(np.full(500, -1.0), np.full(500, -2.0), 0.025, 3, seed=1)
+    assert math.isnan(zero_var.pvalue) and "constant response" in zero_var.details["reason"]
+
+    # Intercept-only needs n*alpha >= kq + ke + 1 = 3 (smaller than 4 when xq has slope)
+    small_ok = esr_backtest(rng.standard_normal(140), np.full(140, -2.3), 0.025, 3, seed=1)
+    assert math.isfinite(small_ok.pvalue)
+    too_small = esr_backtest(rng.standard_normal(100), np.full(100, -2.3), 0.025, 3, seed=1)
+    assert math.isnan(too_small.pvalue) and "too few" in too_small.details["reason"]
 
 
 def test_esr_compat_flag_reaches_the_bootstrap() -> None:
@@ -147,7 +217,34 @@ def test_esr_bootstrap_seeded() -> None:
     b = esr_backtest(FC.r[:n], FC.e_true_025[:n], 0.025, 3, n_boot=9, sigma_est="scl_N", seed=3)
     assert a.details["pvalue_bootstrap"] == b.details["pvalue_bootstrap"]
     assert 0 < a.details["pvalue_bootstrap"] <= 1
+    assert "pvalue_bootstrap_two_sided" not in a.details
     assert a.details["n_boot"] == 9
+
+
+def test_esr_warns_on_indefinite_hessian_lambda(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An indefinite Lambda (which can happen under misspec=True at small alpha) is recorded
+    in details['warnings'] without discarding valid cov_e fits; _is_posdef is scale-invariant."""
+    from tailcheck import esr_backtest as eb
+
+    real_vcov = eb.vcov_details
+
+    def bad_lambda(*args: object, **kwargs: object) -> tuple[np.ndarray, dict]:
+        cov, info = real_vcov(*args, **kwargs)  # type: ignore[arg-type]
+        lam = np.asarray(info["lambda"], float).copy()
+        lam[-1, -1] = -abs(lam[-1, -1]) - 1e-3
+        info = {**info, "lambda": lam, "warnings": list(info.get("warnings", []))}
+        return cov, info
+
+    monkeypatch.setattr(eb, "vcov_details", bad_lambda)
+    res = esr_backtest(FC.r[:600], FC.e_true_025[:600], 0.025, 3, sigma_est="scl_N", seed=1)
+    assert math.isfinite(res.pvalue)
+    assert "Hessian Lambda not positive definite" in res.details["warnings"]
+
+    # Scale-invariant PD check handles ill-conditioned currency-scale matrices cleanly
+    base_m = np.array([[1.0, 0.5], [0.5, 1.0]])
+    d = np.diag([1e-7, 1.0])
+    assert eb._is_posdef(d @ base_m @ d)
+    assert not eb._is_posdef(np.array([[1.0, 2.0], [2.0, 1.0]]))
 
 
 @pytest.mark.slow
@@ -191,13 +288,15 @@ def test_esr_bootstrap_pvalues_match_esback(case: dict) -> None:
         n_boot=b,
         seed=20261024,
         _esreg_compat_g2pp=True,
+        _keep_boot_stats=True,
     )
     d = res.details
     assert d["n_boot_failed"] < 0.05 * b
     if case["version"] == 3:
+        assert "pvalue_bootstrap_two_sided" not in d
         assert d["pvalue_bootstrap"] == pytest.approx(case["pvalue_onesided_bootstrap"], abs=0.1)
-        assert d["pvalue_bootstrap_two_sided"] == pytest.approx(
-            case["pvalue_twosided_bootstrap"], abs=0.1
-        )
+        tb = np.asarray(d["bootstrap_stats"])
+        p_two_ref = (1 + int(np.sum(np.abs(tb) >= abs(res.statistic)))) / (len(tb) + 1)
+        assert p_two_ref == pytest.approx(case["pvalue_twosided_bootstrap"], abs=0.1)
     else:
         assert d["pvalue_bootstrap"] == pytest.approx(case["pvalue_twosided_bootstrap"], abs=0.1)

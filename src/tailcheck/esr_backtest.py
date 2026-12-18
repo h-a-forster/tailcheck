@@ -27,26 +27,36 @@ MIN_TAIL_OBS = 3
 
 def _setup(
     r: NDArray[np.float64], e: NDArray[np.float64], q: NDArray[np.float64] | None, version: int
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64] | None]:
-    """(response, quantile covariate, ES covariate or None for intercept only)."""
+) -> tuple[NDArray[np.float64], NDArray[np.float64] | None, NDArray[np.float64] | None]:
+    """(response, quantile covariate or None, ES covariate or None for intercept only)."""
     if version == 1:
         return r, e, e
     if version == 2:
         if q is None:
             raise ValueError("version 2 needs the VaR forecasts q")
         return r, q, e
-    return r - e, e, None
+    return r - e, (None if np.ptp(e) == 0 else e), None
 
 
 def _fit(
     y: NDArray[np.float64],
-    xq: NDArray[np.float64],
+    xq: NDArray[np.float64] | None,
     xe: NDArray[np.float64] | None,
     alpha: float,
     early_stopping: int,
     seed: int | None,
 ) -> ESRegFit:
     return esreg(y, xq, xe, alpha, G1.ZERO, G2.NEG_INV, early_stopping=early_stopping, seed=seed)
+
+
+def _is_posdef(mat: NDArray[np.float64]) -> bool:
+    """Scale-invariant PD check via Sylvester's law on ``D^{-1/2} M D^{-1/2}``."""
+    d = np.diag(mat)
+    if not np.all(np.isfinite(mat)) or np.any(d <= 0):
+        return False
+    s = np.sqrt(d)
+    scaled = mat / np.outer(s, s)
+    return bool(np.linalg.eigvalsh(scaled).min() > 0)
 
 
 def _stat(version: int, coef_e: NDArray[np.float64], cov_e: NDArray[np.float64]) -> float:
@@ -75,12 +85,20 @@ def esr_backtest(
     """Run one ESR backtest; asymptotic p-value, plus bootstrap p-value if ``n_boot > 0``.
 
     Primary p-value: two-sided Wald chi2(2) for versions 1 and 2; one-sided ("less") for
-    version 3, where a negative intercept means risk is underestimated. Too few negative
-    quantile residuals, a failed fit or a singular covariance give ``pvalue = nan`` with
-    ``details["reason"]``. ``_keep_boot_stats`` stores the centred bootstrap statistics in
-    ``details["bootstrap_stats"]`` (used by the warp-speed Monte Carlo of the bootstrap test).
-    The statistics do not depend on the scale of ``r``, ``e`` and ``q`` (percent, decimals or
-    currency units).
+    version 3, where a negative intercept means risk is underestimated. For version 3 with
+    ``n_boot > 0``, only the one-sided ("less") ``pvalue_bootstrap`` is returned, matching
+    Bayer & Dimitriadis (2022); the symmetric two-sided ``|T*|`` bootstrap is omitted because
+    resample SE inflation from the misspecification cross-term and upper-tail skewness make it
+    oversized (REPORT.md section 3.1). For constant forecasts in version 3, the redundant
+    quantile slope is dropped and an intercept-only joint regression ``(r - e) ~ 1 | 1`` is
+    fitted (forcing ``iid`` sparsity and ``ind`` truncated variance, matching ``esreg``);
+    versions 1 and 2 remain undefined because their regression slopes are not identified. Too
+    few negative quantile residuals, a failed fit or a non-positive-definite ES covariance
+    give ``pvalue = nan`` with ``details["reason"]``; an indefinite Hessian ``Lambda`` (which
+    can occur under ``misspec=True`` at small ``alpha``) is flagged in ``details["warnings"]``.
+    ``_keep_boot_stats`` stores the centred bootstrap statistics in ``details["bootstrap_stats"]``
+    (used by the warp-speed Monte Carlo of the bootstrap test). The statistics do not depend on
+    the scale of ``r``, ``e`` and ``q`` (percent, decimals or currency units).
     """
     alpha = check_alpha(alpha)
     if version not in (1, 2, 3):
@@ -109,11 +127,14 @@ def esr_backtest(
             name, math.nan, math.nan, n, df, alt, {"reason": reason, **(extra or {})}
         )
 
-    kq, ke = 2, (2 if xe is not None else 1)
+    kq = 1 if xq is None else 2
+    ke = 1 if xe is None else 2
     if n * alpha < kq + ke + 1:
         return undefined(f"too few expected exceedances (n*alpha = {n * alpha:.1f})")
-    if np.ptp(xq) == 0 or (xe is not None and np.ptp(xe) == 0):
+    if (xq is not None and np.ptp(xq) == 0) or (xe is not None and np.ptp(xe) == 0):
         return undefined("constant forecasts: the regression slopes are not identified")
+    if np.ptp(y) == 0:
+        return undefined("constant response: zero variance")
     try:
         fit = _fit(y, xq, xe, alpha, early_stopping, seed)
     except (ValueError, RuntimeError, np.linalg.LinAlgError) as exc:
@@ -126,8 +147,10 @@ def esr_backtest(
         cov, info = vcov_details(
             fit, sparsity, sigma_est, misspec, _esreg_compat_g2pp=_esreg_compat_g2pp
         )
+        if "lambda" in info and not _is_posdef(info["lambda"]):
+            info.setdefault("warnings", []).append("Hessian Lambda not positive definite")
         cov_e = cov[kq:, kq:]
-        if np.linalg.eigvalsh(cov_e).min() <= 0:
+        if not _is_posdef(cov_e):
             return undefined("ES covariance not positive definite", {"coef": fit.coef.tolist()})
         stat = _stat(version, fit.coef_e, cov_e)
     except (ValueError, RuntimeError, np.linalg.LinAlgError, ZeroDivisionError) as exc:
@@ -148,6 +171,8 @@ def esr_backtest(
     }
     if info["warnings"]:
         details["warnings"] = list(info["warnings"])
+    if xq is None:
+        details["intercept_only_q"] = True
     if version in (1, 2):
         p = float(stats.chi2.sf(stat, 2))
         details["pvalue_two_sided"] = p
@@ -163,7 +188,7 @@ def esr_backtest(
         try:
             cov_c, _ = vcov_details(fit, sparsity, sigma_est, misspec, _esreg_compat_g2pp=True)
             ce = cov_c[kq:, kq:]
-            if np.linalg.eigvalsh(ce).min() <= 0:
+            if not _is_posdef(ce):
                 raise ValueError("not positive definite")
             st = _stat(version, fit.coef_e, ce)
             details["pvalue_esback_g2pp"] = (
@@ -197,7 +222,7 @@ def esr_backtest(
 def _bootstrap(
     version: int,
     y: NDArray[np.float64],
-    xq: NDArray[np.float64],
+    xq: NDArray[np.float64] | None,
     xe: NDArray[np.float64] | None,
     alpha: float,
     fit: ESRegFit,
@@ -213,7 +238,7 @@ def _bootstrap(
     """iid row bootstrap; statistic centred at the full-sample estimate (DESIGN 4.3.4)."""
     rng = np.random.default_rng(None if seed is None else seed + 7919)
     n = len(y)
-    kq = 2
+    kq = 1 if xq is None else 2
     stats_b: list[float] = []
     failed = 0
     for _ in range(n_boot):
@@ -221,7 +246,7 @@ def _bootstrap(
         try:
             fb = _fit(
                 y[idx],
-                xq[idx],
+                None if xq is None else xq[idx],
                 None if xe is None else xe[idx],
                 alpha,
                 0,
@@ -232,7 +257,7 @@ def _bootstrap(
             )
             d = fb.coef_e - fit.coef_e
             ce = cov_b[kq:, kq:]
-            if np.linalg.eigvalsh(ce).min() <= 0:
+            if not _is_posdef(ce):
                 raise ValueError("bootstrap covariance not positive definite")
             t = (
                 float(d @ np.linalg.solve(ce, d))
@@ -256,6 +281,7 @@ def _bootstrap(
     if version in (1, 2):
         out["pvalue_bootstrap"] = (1 + int(np.sum(tb >= stat0))) / (b + 1)
     else:
+        # Bayer & Dimitriadis (2022) v3 is one-sided ("less"); omit the two-sided |T*|
+        # bootstrap p-value, which is oversized due to resample SE inflation and skewness.
         out["pvalue_bootstrap"] = (1 + int(np.sum(tb <= stat0))) / (b + 1)
-        out["pvalue_bootstrap_two_sided"] = (1 + int(np.sum(np.abs(tb) >= abs(stat0)))) / (b + 1)
     return out

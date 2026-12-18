@@ -321,16 +321,23 @@ defaults).
 | 2 auxiliary | r | 1, q | 1, e | b_e = (0, 1) | Wald, chi2(2) |
 | 3 strict intercept | r - e | 1, e | 1 | b_e0 = 0 | t; `p_less = Phi(t)`, `p_two = 2(1-Phi(abs(t)))` |
 
-Constant forecasts give `nan` with a reason in every version: the slopes are not identified.
+Constant forecasts give `nan` with a reason in versions 1 and 2 (the regression slopes are
+not identified). In version 3, constant forecasts drop the redundant quantile slope and fit
+the intercept-only joint regression `(r - e) ~ 1 | 1` (forcing `iid` sparsity and `ind`
+truncated variance, as in `esreg`).
 
 The primary p-value is two-sided for v1/v2 and one-sided ("less") for v3. In v3 a negative
 intercept means the realized ES of r - e is below 0, so risk is underestimated. `details`
-holds the coefficients, standard errors, both p-values, and the bootstrap p-values when
+holds the coefficients, standard errors, asymptotic p-values, and `pvalue_bootstrap` when
 `n_boot > 0`. Bootstrap: iid row resampling, refit with `early_stopping=0` (10 leaves T*
-unchanged in v3; REPORT 3.1), and statistic
-centred at the full-sample estimate (`b* - b_hat`) with the bootstrap covariance. Then
-`p = (1 + #{T* >= T0})/(B+1)` (v1/v2); `|t*| >= |t0|` and `t* <= t0` (v3). If 5% or more of
-the replications fail, the result is `nan` with a reason.
+unchanged in v3; REPORT 3.1), and statistic centred at the full-sample estimate (`b* - b_hat`)
+with the bootstrap covariance. Then `p = (1 + #{T* >= T0})/(B+1)` (v1/v2) and
+`p = (1 + #{t* <= t0})/(B+1)` (v3, one-sided only, matching Bayer & Dimitriadis 2022; the
+symmetric two-sided `|t*|` p-value is omitted because resample SE inflation and upper-tail
+skewness make it oversized). A non-positive-definite ES covariance fails the fit (or the
+bootstrap replication); an indefinite Hessian `Lambda` (which can arise under `misspec=True`
+at small `alpha`) is recorded in `details["warnings"]`. If 5% or more of the replications
+fail, the bootstrap p-value is `nan` with a reason.
 
 ### 4.4 `scoring` (M5)
 

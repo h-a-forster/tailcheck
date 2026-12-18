@@ -14,10 +14,15 @@ Outputs under ``docs/figures/``:
 - ``study_forecasters.png``: volatility-regime exceedance calibration and Model
   Confidence Set (FZ0 loss) inclusion across 5 assets x 5 forecasters
   (``results/study-v1/``).
+- ``esr_alpha1_and_misspec.png``: 300 DPI two-panel diagnostic of the v3
+  misspecification ablation (``results/mc-esr-boot/misspec_decomp.json``) and
+  paired asymptotic vs. bootstrap ESR size/power at ``alpha = 1%``
+  (``results/mc-esr-boot-alpha1/size_power.csv``).
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import matplotlib as mpl
@@ -694,12 +699,218 @@ def make_study_figure(out_path: Path) -> None:
     plt.close(fig)
 
 
+def make_alpha1_and_misspec_figure(out_path: Path) -> None:
+    """Figure 4 (300 DPI): v3 misspecification ablation (left) and alpha = 1% boot MC (right)."""
+    decomp = json.loads((RESULTS / "mc-esr-boot" / "misspec_decomp.json").read_text("utf-8"))
+    a1 = pd.read_csv(RESULTS / "mc-esr-boot-alpha1" / "size_power.csv")
+
+    fig = plt.figure(figsize=(13.6, 6.2))
+    outer = gridspec.GridSpec(1, 2, width_ratios=[0.95, 1.25], wspace=0.40)
+    fig.subplots_adjust(top=0.81, bottom=0.12, left=0.14, right=0.97)
+
+    # --- Panel A: Ablation of misspecification terms on sd(T*) / sd(T0) ---
+    ax_a = fig.add_subplot(outer[0])
+    _clean_axes(ax_a)
+    ax_a.grid(axis="x", zorder=0)
+    ax_a.axvline(1.0, color="#059669", linestyle="--", linewidth=1.1, zorder=1)
+
+    arms_spec = [
+        ("base", "Default (all misspec)"),
+        ("no_l22", "Drop Λ₂₂ term only"),
+        ("no_c22", "Drop C₂₂ term only"),
+        ("no_l12", "Drop Λ₁₂ term"),
+        ("no_c12", "Drop C₁₂ term"),
+        ("only_l12", "Keep Λ₁₂ alone"),
+        ("nomis", "No misspec terms"),
+        ("emp", "Empirical IF SE"),
+    ]
+    y = np.arange(len(arms_spec))
+    dy = 0.17
+
+    d025 = decomp["designs"]["garch-t5-025"]["arms"]
+    d01 = decomp["designs"]["garch-t5-01"]["arms"]
+
+    for offset, src, color, marker, label in (
+        (-dy, d025, C_BLUE, "o", "garch-t5, α = 2.5% (R = 400)"),
+        (+dy, d01, C_VERMILION, "D", "garch-t5, α = 1.0% (R = 200)"),
+    ):
+        pts = np.array([src[k]["sd_Tstar_over_sd_T0"][0] for k, _ in arms_spec])
+        lo = np.maximum(
+            0.0, pts - np.array([src[k]["sd_Tstar_over_sd_T0"][1] for k, _ in arms_spec])
+        )
+        hi = np.maximum(
+            0.0, np.array([src[k]["sd_Tstar_over_sd_T0"][2] for k, _ in arms_spec]) - pts
+        )
+        ax_a.errorbar(
+            pts,
+            y + offset,
+            xerr=[lo, hi],
+            fmt=marker,
+            color=color,
+            ecolor=color,
+            markersize=6.0,
+            capsize=2.6,
+            elinewidth=1.2,
+            label=label,
+            zorder=4,
+        )
+
+    ax_a.axhline(2.5, color="#D1D5DB", linestyle=":", linewidth=1.0)
+    ax_a.text(
+        1.54,
+        2.38,
+        r"$-2\,A\,C_{12}^{\mathrm{mis},\xi}$ active",
+        fontsize=8.3,
+        color=C_CRIMSON,
+        fontweight="bold",
+        ha="right",
+        va="bottom",
+    )
+    ax_a.text(
+        1.54,
+        2.62,
+        r"$-2\,A\,C_{12}^{\mathrm{mis},\xi} = 0$",
+        fontsize=8.3,
+        color=C_TEAL,
+        fontweight="bold",
+        ha="right",
+        va="top",
+    )
+    ax_a.set_yticks(y)
+    ax_a.set_yticklabels([lbl for _, lbl in arms_spec], fontsize=8.8)
+    ax_a.invert_yaxis()
+    ax_a.set_xlim(0.44, 1.58)
+    ax_a.set_xlabel("sd(T*) / sd(T₀) with 95% bootstrap CI (ideal = 1.0)")
+    ax_a.set_title("A. Block-Schur ablation of ESR v3 resample compression", loc="left", pad=10)
+    ax_a.legend(loc="upper right", fontsize=8.0, handletextpad=0.4)
+
+    # --- Panel B: Two stacked sub-panels (Size at 0-18% top, Power at 0-100% bottom) ---
+    right_gs = gridspec.GridSpecFromSubplotSpec(
+        2, 1, subplot_spec=outer[1], height_ratios=[1.55, 1.0], hspace=0.44
+    )
+
+    # B1: Size at alpha = 1%
+    ax_s = fig.add_subplot(right_gs[0])
+    _clean_axes(ax_s)
+    ax_s.axvspan(3.0, 7.0, color="#ECFDF5", zorder=0)
+    ax_s.axvline(5.0, color="#059669", linestyle="--", linewidth=1.1, zorder=1)
+    ax_s.grid(axis="x", zorder=0)
+
+    size_spec = [
+        ("esr_v1", "garch-t5", 1000, "v1 · garch-t5 (n=1,000)"),
+        ("esr_v1", "garch-t5", 2000, "v1 · garch-t5 (n=2,000)"),
+        ("esr_v1", "garch-normal", 1000, "v1 · garch-normal (n=1,000)"),
+        ("esr_v3", "garch-t5", 1000, "v3 · garch-t5 (n=1,000)"),
+        ("esr_v3", "garch-t5", 2000, "v3 · garch-t5 (n=2,000)"),
+        ("esr_v3", "garch-normal", 1000, "v3 · garch-normal (n=1,000)"),
+        ("esr_v3", "iid-normal", 1000, "v3 · iid-normal (const fc)"),
+        ("esr_v3", "iid-t5", 1000, "v3 · iid-t5 (const fc)"),
+    ]
+    ys = np.arange(len(size_spec))
+    dys = 0.16
+
+    def _plot_paired(ax: plt.Axes, spec: list[tuple[str, str, int, str]], dy_v: float) -> None:
+        a_pts, a_lo, a_hi = [], [], []
+        b_pts, b_lo, b_hi = [], [], []
+        for tid, dgp, n_val, _ in spec:
+            row = a1[(a1["test"] == tid) & (a1["dgp"] == dgp) & (a1["n"] == n_val)].iloc[0]
+            a_pts.append(100.0 * row["asym_rate"])
+            a_lo.append(max(0.0, 100.0 * (row["asym_rate"] - row["asym_lo"])))
+            a_hi.append(max(0.0, 100.0 * (row["asym_hi"] - row["asym_rate"])))
+            b_pts.append(100.0 * row["boot_rate"])
+            b_lo.append(max(0.0, 100.0 * (row["boot_rate"] - row["boot_lo"])))
+            b_hi.append(max(0.0, 100.0 * (row["boot_hi"] - row["boot_rate"])))
+        yy = np.arange(len(spec))
+        ax.errorbar(
+            a_pts,
+            yy - dy_v,
+            xerr=[a_lo, a_hi],
+            fmt="s",
+            color=C_SLATE,
+            ecolor=C_SLATE,
+            markersize=5.2,
+            capsize=2.2,
+            elinewidth=1.0,
+            label="Asymptotic",
+            zorder=3,
+        )
+        ax.errorbar(
+            b_pts,
+            yy + dy_v,
+            xerr=[b_lo, b_hi],
+            fmt="o",
+            color=C_BLUE,
+            ecolor=C_NAVY,
+            markersize=5.6,
+            capsize=2.2,
+            elinewidth=1.1,
+            label="Bootstrap (warp-speed)",
+            zorder=4,
+        )
+
+    _plot_paired(ax_s, size_spec, dys)
+    ax_s.axhline(2.5, color="#D1D5DB", linestyle=":", linewidth=0.9)
+    ax_s.set_yticks(ys)
+    ax_s.set_yticklabels([lbl for *_, lbl in size_spec], fontsize=8.3)
+    ax_s.invert_yaxis()
+    ax_s.set_xlim(-0.5, 17.5)
+    ax_s.set_xticks([0, 5, 10, 15])
+    ax_s.set_xticklabels(["0%", "5%", "10%", "15%"])
+    ax_s.set_xlabel("Null rejection rate at 5% nominal level (green band = 3–7%)")
+    ax_s.set_title("B. Size calibration at α = 1% (paired warp-speed MC)", loc="left", pad=8)
+    ax_s.legend(loc="lower right", fontsize=8.2)
+
+    # B2: Power at alpha = 1%, n = 1,000
+    ax_p = fig.add_subplot(right_gs[1])
+    _clean_axes(ax_p)
+    ax_p.grid(axis="x", zorder=0)
+
+    power_spec = [
+        ("esr_v3", "normal-tails", 1000, "v3 · normal-tails"),
+        ("esr_v3", "scale-0.85", 1000, "v3 · scale-0.85"),
+        ("esr_v3", "unconditional", 1000, "v3 · unconditional (const fc)"),
+        ("esr_v1", "normal-tails", 1000, "v1 · normal-tails"),
+        ("esr_v1", "scale-0.85", 1000, "v1 · scale-0.85"),
+    ]
+    _plot_paired(ax_p, power_spec, 0.16)
+    ax_p.set_yticks(np.arange(len(power_spec)))
+    ax_p.set_yticklabels([lbl for *_, lbl in power_spec], fontsize=8.3)
+    ax_p.invert_yaxis()
+    ax_p.set_xlim(-2.0, 95.0)
+    ax_p.set_xticks([0, 20, 40, 60, 80])
+    ax_p.set_xticklabels(["0%", "20%", "40%", "60%", "80%"])
+    ax_p.set_xlabel("Rejection rate under misspecification (n = 1,000, α = 1%)")
+    ax_p.set_title("C. Power at α = 1% (n = 1,000; 250 reps/cell)", loc="left", pad=8)
+
+    fig.suptitle(
+        "ESR v3 resample SE mechanism and bootstrap calibration at α = 1%",
+        x=0.14,
+        y=0.96,
+        ha="left",
+        fontsize=13.0,
+        fontweight="bold",
+    )
+    fig.text(
+        0.14,
+        0.902,
+        r"The $-2\,A\,C_{12}^{\mathrm{mis},\xi}$ cross-term drives resample SE inflation "
+        "(1.68× at α = 1%); bootstrap fixes v1 size at n = 1,000 and v3 size by n = 2,000.",
+        fontsize=9.0,
+        color=C_MUTED,
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=300)
+    plt.close(fig)
+
+
 def main() -> None:
     _apply_style()
     make_mc_size_figure(OUT_DIR / "mc_size_calibration.png")
     make_esr_bootstrap_and_power_figure(OUT_DIR / "esr_bootstrap_and_power.png")
     make_study_figure(OUT_DIR / "study_forecasters.png")
-    print(f"Wrote 3 figures to {OUT_DIR.relative_to(ROOT)}")
+    make_alpha1_and_misspec_figure(OUT_DIR / "esr_alpha1_and_misspec.png")
+    print(f"Wrote 4 figures to {OUT_DIR.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
