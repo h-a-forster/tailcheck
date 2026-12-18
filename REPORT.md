@@ -515,8 +515,8 @@ terms of `misspec = True`:
    alpha = 1% the 2x2 `Lambda_22` block loses positive definiteness in ~20% of samples).
 
 **Bootstrap ESR at alpha = 1% and constant-forecast v3.** Configuration
-`configs/mc_esr_boot_alpha1.toml` (seed 20261218, 250/250 units, 0 failures, 2,500 warp-speed
-replications across 8 DGPs; `results/mc-esr-boot-alpha1/size_power.csv`, visualised with the
+`configs/mc_esr_boot_alpha1.toml` (seed 20261218, 250/250 units, 0 unit failures, 0 undefined
+T0, 2 undefined T* in `unconditional`, 2,500 warp-speed replications across 8 DGPs; `results/mc-esr-boot-alpha1/size_power.csv`, visualised with the
 ablation in `docs/figures/esr_alpha1_and_misspec.png`). Constant-forecast DGPs (`iid-normal`,
 `iid-t5`, `unconditional`) exercise the new intercept-only v3 quantile equation
 `(r - e) ~ 1 | 1` (forcing `iid`/`ind` covariance).

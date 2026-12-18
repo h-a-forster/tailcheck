@@ -4,6 +4,42 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
+Financial risk models forecast how badly a portfolio could lose money on rare, extreme market
+days—both the loss threshold that should only be crossed on the worst 1% or 2.5% of days, and the
+average loss when a crash actually happens. `tailcheck` is a Python toolkit for **backtesting**
+those forecasts: checking whether a risk model's past predictions matched what markets actually
+did. This matters because modern banking rules now focus on crash severity (Expected Shortfall)
+rather than crash frequency alone, yet the newest statistical tests for it have mostly lived in R
+or paid software and were rarely stress-tested side by side on realistic sample sizes. Across more
+than 4 million simulated markets and five years of stock and crypto data (2021–2026), `tailcheck`
+shows which tests you can trust, which risk models hold up across calm and volatile markets, and
+where textbook implementations break down:
+
+- **Most textbook risk tests misfire on normal 1–8 year histories**—raising too many false alarms
+  or missing broken models—while simulation-based tests (Acerbi-Szekely) and bootstrapped ES
+  regression stay dependable.
+- **Simple "look back at the last year" models fail in calm markets** because they stay overly
+  cautious long after a past crash, whereas volatility-adaptive models track changing risk across
+  equities and crypto.
+- **Cross-checking against the reference R packages caught two real upstream bugs**, including a
+  derivative error in `esreg` that shifted test p-values by up to 0.76 on real market data and is
+  now fixed in `esreg` 0.6.3.
+
+<details>
+<summary>Key terms (plain English)</summary>
+
+- **Value-at-Risk (VaR):** The loss cutoff you expect to cross only on the worst fraction of days (for example, the worst 2.5% of trading days, roughly 6 days a year).
+- **Expected Shortfall (ES):** The average loss on those worst days once VaR is crossed—measuring *how severe* a crash is, not just how often it happens.
+- **Backtest:** A statistical check that compares a risk model's past daily forecasts against the actual market returns that followed.
+- **Size & power:** At a 5% threshold, a well-calibrated test should falsely reject a *correct* model about 5% of the time (*size*) while rejecting a *wrong* model as often as possible (*power*).
+- **Bootstrap:** Re-running a test many times on resampled copies of the data to get a reliable p-value when large-sample textbook formulas break down.
+- **ES regression (ESR):** A regression-based backtest that checks whether realized tail losses match a model's ES forecasts without needing the model's full return distribution.
+- **Model Confidence Set (MCS):** A ranking test that narrows competing models down to the shortlist that cannot be statistically distinguished from the best performer.
+
+</details>
+
+---
+
 **Value-at-Risk and Expected Shortfall backtests in Python**, verified against the reference R
 packages (`esreg`, `esback`), benchmarked across **4.04 million Monte Carlo replications**, and
 applied to a **5-asset, 5-forecaster empirical study** (2021–2026).
@@ -29,7 +65,9 @@ knowledge, no other Python package implements ESR or Acerbi-Szekely, searched 20
    $-0.49$ with the estimate, shrinking the $t$-statistic in the rejection tail. At
    $n = 1{,}000, \alpha = 2.5\%$, the one-sided bootstrap (`n_boot > 0`) restores size from
    **1.3% to 4.3%** and lifts power from **37.2% to 64.5%** (`scale-0.85`) and **34.5% to 64.5%**
-   (`normal-tails`). *Do not use the two-sided v3 bootstrap (oversized at 8.1%).*
+   (`normal-tails`). *`esr_backtest` omits the two-sided v3 bootstrap (oversized at 8.1% at
+   $\alpha = 2.5\%$ and 15.5% at $\alpha = 1\%$ due to a $1/\alpha^3$ misspecification cross-term;
+   [REPORT.md](REPORT.md) sections 3.1–3.2).*
 3. **Two upstream findings in R `esreg` / `esback`.**
    - `esreg` 0.6.2 returned $-1/z^3$ instead of $-2/z^3$ for `G2''` (type 1), shifting strict-ESR
      p-values by up to **0.25** on fixtures and up to **0.76** (median 0.034) on the study data;
@@ -71,12 +109,18 @@ knowledge, no other Python package implements ESR or Acerbi-Szekely, searched 20
   within `0.006` once `esreg` 0.6.2's `G2''` bug is emulated (`docs/esreg-covariance.md`). Bootstrap
   ESR is checked against hand-built resamples and distributionally against `esback`'s `B = 499`
   bootstrap fixture.
-- **Scope of the ESR v3 bootstrap recommendation**: the warp-speed (1,000 null reps, 4.3% size) and
-  exact (`B = 99`, 120 reps, 3.3% size) validation covers `pvalue_bootstrap` (one-sided) on
-  `garch-t5` with true forecasts at $\alpha = 2.5\%$ and $n = 1{,}000\text{–}2{,}000$. $\alpha = 1\%$,
-  other DGPs, and estimated forecasts are unmeasured. Each resample costs roughly 0.8–1.6 s at
-  $n = 1{,}400\text{–}2{,}100$ on a single thread (`results/retime-full.json`). See
-  [REPORT.md](REPORT.md) section 3.1 for the full diagnostic analysis.
+- **Scope of the ESR v3 bootstrap recommendation**: at $\alpha = 2.5\%$, warp-speed (1,000 null
+  reps, 4.3% size) and exact (`B = 99`, 120 reps, 3.3% size) validation covers one-sided
+  `pvalue_bootstrap` on `garch-t5` with true forecasts at $n = 1{,}000\text{–}2{,}000$. At
+  $\alpha = 1\%$ (`configs/mc_esr_boot_alpha1.toml`, 2,500 warp-speed reps across 8 DGPs), the
+  bootstrap fixes strict ESR (v1) oversizing at $n = 1{,}000$ (`garch-t5`: 8.7% to 4.8%), while
+  one-sided v3 bootstrap is oversized at $n = 1{,}000$ (8.0–10.3% from the $1/\alpha^3$
+  misspecification cross-term) and recovers by $n = 2{,}000$ (3.6%); constant-forecast v3 uses an
+  intercept-only quantile equation (`iid-t5` 3.5% bootstrap, `iid-normal` 3.7% asymptotic).
+  Estimated forecasts and exact-bootstrap cells at $\alpha = 1\%$ remain unmeasured. Each resample
+  costs roughly 0.8–1.6 s at $n = 1{,}400\text{–}2{,}100$ on a single thread
+  (`results/retime-full.json`). See [REPORT.md](REPORT.md) sections 3.1–3.2 for the full
+  diagnostic analysis.
 
 ## Install
 

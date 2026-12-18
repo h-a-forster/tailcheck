@@ -135,6 +135,8 @@ def esr_backtest(
         return undefined("constant forecasts: the regression slopes are not identified")
     if np.ptp(y) == 0:
         return undefined("constant response: zero variance")
+    if np.ptp(ra) == 0:
+        return undefined("constant returns: zero variance")
     try:
         fit = _fit(y, xq, xe, alpha, early_stopping, seed)
     except (ValueError, RuntimeError, np.linalg.LinAlgError) as exc:

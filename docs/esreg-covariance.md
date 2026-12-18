@@ -98,7 +98,8 @@ smallest-|u| residuals against their ranks) is about 22% higher than `esreg`'s o
 fixture. In simulation (intercept only, normal data, 10 seeds each) our estimate is unbiased
 (mean ratio to the true density 1.019 at n = 20,000 and 1.010 at n = 200,000, sd 0.10 and
 0.05). We did not establish which estimator `esreg` uses. `iid` is not the default and is
-only forced for intercept-only fits, which the backtests do not use.
+only forced for intercept-only fits, which the backtests use only for constant-forecast
+version 3.
 
 ## Bug in esreg 0.6.2: G2'' for G2 type 1
 
@@ -154,7 +155,7 @@ inflate the ES-intercept SE systematically on row-bootstrap resamples:
    `C_12^{mis,xi} = mean[x_q G2(eta) G2'(eta) ((1 - a)/a^2) xi d]` with `xi < 0` (opposite sign
    to `d`, magnified by `(1 - a)|xi| / a^2`). Their product `-2 A C_12^{mis,xi}` is therefore a
    strictly positive quadratic form in `d` (scaling as `|xi| Var(d) / a^3`) whose expectation
-   is positive even when `E[d] = 0`. On a bootstrap resample, `Var(d)` is 2.2-2.6x larger than
+   is positive even when `E[d] = 0`. On a bootstrap resample, `Var(d)` is 2.07-2.56x larger than
    on a sample because the parametric location-scale CDF and semiparametric quantile regression
    diverge more under multinomial weights, inflating the median resample SE well above the
    sample SE (and doubling it at `alpha = 1%`). Dropping either `Lambda_12` or `C_12^{mis}`

@@ -153,7 +153,7 @@ def test_esr_v3_constant_forecast_matches_remark_210_and_directionality() -> Non
     assert under.details["se_e"][0] == pytest.approx(expected_se, rel=1e-7)
 
 
-@pytest.mark.parametrize("c", [1e-7, 1e-3, 1e7], ids=["tiny", "decimal", "currency"])
+@pytest.mark.parametrize("c", [1e-8, 1e-3, 1e8], ids=["tiny-1e-8", "decimal", "currency-1e8"])
 def test_esr_v3_constant_forecast_scale_and_shift_invariance(c: float) -> None:
     rng = np.random.default_rng(23)
     r = rng.standard_normal(800)
@@ -164,6 +164,30 @@ def test_esr_v3_constant_forecast_scale_and_shift_invariance(c: float) -> None:
     assert scaled.statistic == pytest.approx(base.statistic, rel=1e-2)
     assert shifted.statistic == pytest.approx(base.statistic, rel=1e-3)
     assert shifted.pvalue == pytest.approx(base.pvalue, abs=1e-4)
+
+
+def test_esr_v3_constant_returns_with_varying_forecast_is_undefined() -> None:
+    """Constant returns r with varying e make y = r - e collinear with xq = e (zero conditional
+    variance); v3 must return nan cleanly without hitting singular-covariance BFGS overflow."""
+    import warnings
+
+    e_var = FC.e_true_025.to_numpy()[:600]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for c in (-1.0, 0.0, 1.0, 2.5):
+            res = esr_backtest(np.full(len(e_var), c), e_var, 0.025, 3, seed=1)
+            assert math.isnan(res.pvalue) and "constant returns" in res.details["reason"]
+    assert not caught
+
+
+def test_esr_v3_constant_forecast_zero_and_all_exceedances() -> None:
+    """Constant e far below all returns (0 hits) or far above all returns (all hits) stays finite
+    and points in the right direction for one-sided v3."""
+    r = np.random.default_rng(31).standard_normal(600)
+    zero_hits = esr_backtest(r, np.full(600, -10.0), 0.025, 3, seed=1)
+    assert zero_hits.statistic > 10.0 and zero_hits.pvalue > 0.9999
+    all_hits = esr_backtest(r, np.full(600, 10.0), 0.025, 3, seed=1)
+    assert all_hits.statistic < -10.0 and all_hits.pvalue < 1e-6
 
 
 def test_esr_v3_constant_forecast_bootstrap_and_edge_cases() -> None:
@@ -245,6 +269,36 @@ def test_esr_warns_on_indefinite_hessian_lambda(monkeypatch: pytest.MonkeyPatch)
     d = np.diag([1e-7, 1.0])
     assert eb._is_posdef(d @ base_m @ d)
     assert not eb._is_posdef(np.array([[1.0, 2.0], [2.0, 1.0]]))
+
+
+@pytest.mark.parametrize("version", [1, 3])
+def test_esr_indefinite_lambda_warning_never_masks_indefinite_cov_e(
+    monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """When both Lambda and cov_e are indefinite, esr_backtest must still return nan."""
+    from tailcheck import esr_backtest as eb
+
+    real_vcov = eb.vcov_details
+
+    def bad_both(*args: object, **kwargs: object) -> tuple[np.ndarray, dict]:
+        cov, info = real_vcov(*args, **kwargs)  # type: ignore[arg-type]
+        lam = np.asarray(info["lambda"], float).copy()
+        lam[-1, -1] = -abs(lam[-1, -1]) - 1e-3
+        cov_bad = np.asarray(cov, float).copy()
+        cov_bad[-1, -1] = -abs(cov_bad[-1, -1]) - 1e-3
+        info = {**info, "lambda": lam, "warnings": list(info.get("warnings", []))}
+        return cov_bad, info
+
+    monkeypatch.setattr(eb, "vcov_details", bad_both)
+    res = esr_backtest(
+        FC.r[:600],
+        FC.e_true_025[:600],
+        0.025,
+        version,  # type: ignore[arg-type]
+        sigma_est="scl_N",
+        seed=1,
+    )
+    assert math.isnan(res.pvalue) and "not positive definite" in res.details["reason"]
 
 
 @pytest.mark.slow
