@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
-from tailcheck._validation import as_float_1d, check_alpha, check_same_length
+from tailcheck._validation import as_float_1d, check_alpha, check_int, check_same_length
 from tailcheck.results import BacktestResult
 
 Zone = Literal["green", "yellow", "red"]
@@ -94,9 +94,18 @@ def christoffersen_independence(r: ArrayLike, q: ArrayLike, alpha: float) -> Bac
     }
     if details["hits"] == 0:
         details["reason"] = "no exceedances"
+    elif details["hits"] == len(h):
+        details["reason"] = "all observations are exceedances"
     elif counts[1] + counts[3] == 0:
         # a single hit on the first day: no transition into a hit can be observed
         details["reason"] = "no transitions into a hit"
+    elif counts[2] + counts[3] == 0:
+        # a single hit on the last day: no transition out of a hit can be observed
+        details["reason"] = "no transitions out of a hit"
+    elif counts[0] + counts[2] == 0:
+        details["reason"] = "no transitions into a non-exceedance"
+    elif counts[0] + counts[1] == 0:
+        details["reason"] = "no transitions out of a non-exceedance"
     return BacktestResult(
         test="christoffersen_ind",
         statistic=lr,
@@ -136,20 +145,28 @@ def dynamic_quantile(
     regressors (for example no hits at all) reduce the degrees of freedom to ``rank(X)``.
     """
     alpha = check_alpha(alpha)
-    if lags < 0:
-        raise ValueError("lags must be >= 0")
+    lags = check_int(lags, "lags", min_value=0)
+    if not isinstance(include_var, bool):
+        raise ValueError(f"include_var must be a bool, got {include_var!r}")
     qa = as_float_1d(q, "q")
     h = hits(r, qa).astype(np.float64) - alpha
     t = len(h)
-    if t <= lags + 2:
-        raise ValueError(f"need more than {lags + 2} observations")
+    k_reg = lags + 1 + int(include_var)
+    min_t = max(lags + 2, lags + k_reg)
+    if t <= min_t:
+        raise ValueError(f"need more than {min_t} observations")
     y = h[lags:]
     cols = [np.ones(t - lags)]
     cols += [h[lags - j : t - j] for j in range(1, lags + 1)]
     if include_var:
         q_col = qa[lags:]
-        q_scale = float(np.sqrt(np.mean(q_col * q_col)))
-        cols.append(q_col / q_scale if q_scale > 0.0 else q_col)
+        q_max = float(np.max(np.abs(q_col)))
+        if q_max > 0.0:
+            q_u = q_col / q_max
+            q_rms = float(np.sqrt(np.mean(q_u * q_u)))
+            cols.append(q_u / q_rms)
+        else:
+            cols.append(q_col)
     x = np.column_stack(cols)
     beta, *_ = np.linalg.lstsq(x, y, rcond=None)
     fitted = x @ beta
@@ -195,7 +212,13 @@ def traffic_light(
     ``alpha = 0.01``; otherwise it is ``nan``.
     """
     alpha = check_alpha(alpha)
-    if not (0.0 < green_below < red_from < 1.0):
+    if (
+        isinstance(green_below, bool)
+        or isinstance(red_from, bool)
+        or not isinstance(green_below, (int, float, np.integer, np.floating))
+        or not isinstance(red_from, (int, float, np.integer, np.floating))
+        or not (0.0 < float(green_below) < float(red_from) < 1.0)
+    ):
         raise ValueError(
             f"thresholds must satisfy 0 < green_below < red_from < 1, "
             f"got green_below={green_below}, red_from={red_from}"

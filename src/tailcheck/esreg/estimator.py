@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import optimize, stats
 
-from tailcheck._validation import check_alpha
+from tailcheck._validation import as_float_1d, check_alpha, check_int, check_seed, is_real_dtype
 from tailcheck.esreg.gfuns import G1, G2, NEGATIVE_DOMAIN
 from tailcheck.esreg.loss import esr_loss_raw
 from tailcheck.esreg.quantreg import quantile_regression, quantile_regression_se_iid
@@ -64,7 +64,10 @@ def design(x: ArrayLike | None, n: int, name: str) -> NDArray[np.float64]:
     """Prepend an intercept to covariates ``x`` (``None`` means intercept only)."""
     if x is None:
         return np.ones((n, 1))
-    xa = np.asarray(x, dtype=np.float64)
+    raw = np.asarray(x)
+    if raw.dtype == np.bool_ or (raw.size > 0 and not is_real_dtype(raw.dtype)):
+        raise ValueError(f"{name} must contain real numeric values, got dtype {raw.dtype}")
+    xa = raw.astype(np.float64, copy=False)
     if xa.ndim == 1:
         xa = xa[:, None]
     if xa.ndim != 2 or xa.shape[0] != n:
@@ -92,16 +95,17 @@ class _Objective:
         self.fz0 = g1 == G1.ZERO and g2 == G2.NEG_INV
 
     def __call__(self, b: NDArray[np.float64]) -> float:
-        q = self.xq @ b[: self.kq]
-        e = self.xe @ b[self.kq :]
-        if self.neg and np.any(e >= self.barrier):
-            return np.inf
-        if self.fz0:  # G1 = 0, G2 = -1/z is the FZ0 loss; written out for speed
-            u = np.maximum(q - self.y, 0.0)
-            val = float(np.mean((q - u / self.alpha) / e + np.log(-e))) - 1.0
+        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+            q = self.xq @ b[: self.kq]
+            e = self.xe @ b[self.kq :]
+            if self.neg and np.any(e >= self.barrier):
+                return np.inf
+            if self.fz0:  # G1 = 0, G2 = -1/z is the FZ0 loss; written out for speed
+                u = np.maximum(q - self.y, 0.0)
+                val = float(np.mean((q - u / self.alpha) / e + np.log(-e))) - 1.0
+                return val if np.isfinite(val) else np.inf
+            val = float(np.mean(esr_loss_raw(self.y, q, e, self.alpha, self.g1, self.g2)))
             return val if np.isfinite(val) else np.inf
-        val = float(np.mean(esr_loss_raw(self.y, q, e, self.alpha, self.g1, self.g2)))
-        return val if np.isfinite(val) else np.inf
 
 
 def _local_search(obj: _Objective, b0: NDArray[np.float64]) -> tuple[NDArray[np.float64], float]:
@@ -147,10 +151,10 @@ def esreg(
     ``early_stopping`` consecutive non-improving perturbations.
     """
     alpha = check_alpha(alpha)
+    if isinstance(g1, bool) or isinstance(g2, bool):
+        raise ValueError("g1 and g2 must be G1/G2 enum values or integers, not bool")
     g1, g2 = G1(g1), G2(g2)
-    ya = np.asarray(y, dtype=np.float64)
-    if ya.ndim != 1 or ya.size == 0 or not np.all(np.isfinite(ya)):
-        raise ValueError("y must be a finite, non-empty 1-D array")
+    ya = as_float_1d(y, "y")
     n = len(ya)
     xq_m = design(xq, n, "xq")
     xe_m = design(xe, n, "xe")
@@ -159,8 +163,8 @@ def esreg(
         raise ValueError(
             f"too few expected tail observations: n*alpha = {n * alpha:.1f} < {kq + ke + 1}"
         )
-    if early_stopping < 0:
-        raise ValueError("early_stopping must be >= 0")
+    early_stopping = check_int(early_stopping, "early_stopping", min_value=0)
+    seed = check_seed(seed)
     neg = g2 in NEGATIVE_DOMAIN
     shift = float(np.max(ya)) if neg else 0.0
     ys = ya - shift
@@ -189,7 +193,7 @@ def esreg(
         while fails < early_stopping:
             cand = best_b + rng.standard_normal(len(best_b)) * se
             if neg:
-                _fix_es_intercept(cand, xe_m, kq, 0.0, 0.1 * unit)
+                _fix_es_intercept(cand, xe_m, kq, -0.01 * unit, 0.1 * unit)
             b, f = _local_search(obj, cand)
             n_searches += 1
             if f < best_f - 1e-12:

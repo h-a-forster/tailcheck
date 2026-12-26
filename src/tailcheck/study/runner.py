@@ -58,6 +58,10 @@ def asset_frame(cfg: Mapping[str, Any], asset: str) -> tuple[pd.Series, int, int
     if oos_start < int(f["window"]):
         raise ValueError(f"{asset}: only {oos_start} observations before the OOS start")
     lb = int(cfg.get("regimes", {}).get("vol_lookback", 63))
+    if lb < 2 or oos_start < lb:
+        raise ValueError(
+            f"{asset}: vol_lookback ({lb}) must be >= 2 and <= oos_start ({oos_start})"
+        )
     vals = r.to_numpy()
     rv = np.array([vals[t - lb : t].std(ddof=1) for t in range(oos_start, oos_end)])
     turb = (rv > np.median(rv)).astype(np.int8)
@@ -102,12 +106,22 @@ def as_z2_regime(
     alpha: float,
     mask: np.ndarray,
     as_sum_gj: np.ndarray,
-) -> dict[str, float | int]:
+) -> dict[str, float | int | str]:
     """Observed Z2 on the masked days and its simulation p-value from the accumulated null."""
     from tailcheck.es_tests import acerbi_szekely_pvalue_from_null, acerbi_szekely_z2
 
+    nm = int(mask.sum())
+    if nm == 0:
+        return {
+            "statistic": math.nan,
+            "pvalue": math.nan,
+            "n_sim": 0,
+            "null_q05": math.nan,
+            "null_mean": math.nan,
+            "reason": "empty regime",
+        }
     z_obs = acerbi_szekely_z2(r[mask], q[mask], e[mask], alpha)
-    z_null = 1.0 - np.asarray(as_sum_gj, dtype=float) / (int(mask.sum()) * alpha)
+    z_null = 1.0 - np.asarray(as_sum_gj, dtype=float) / (nm * alpha)
     return {
         "statistic": z_obs,
         "pvalue": acerbi_szekely_pvalue_from_null(z_obs, z_null),
@@ -272,12 +286,26 @@ def backtest_unit(arg: dict[str, Any]) -> dict[str, object]:
         }
     for name in ("calm", "turbulent"):
         m = masks[name]
+        nm = int(m.sum())
         kk = int(hit[m].sum())
-        lo, hi = _wilson(kk, int(m.sum()))
+        lo, hi = _wilson(kk, nm)
+        if nm == 0:
+            out[f"regime_{name}"] = {
+                "n": 0,
+                "hits": 0,
+                "hit_rate": math.nan,
+                "hit_rate_lo": lo,
+                "hit_rate_hi": hi,
+                "kupiec": {"pvalue": math.nan, "details.reason": "empty regime"},
+                "esr_v1": {"pvalue": math.nan, "details.reason": "empty regime"},
+                "esr_v3": {"pvalue": math.nan, "details.reason": "empty regime"},
+                "fz0": {"mean": math.nan, "se": math.nan, "lo": math.nan, "hi": math.nan},
+            }
+            continue
         out[f"regime_{name}"] = {
-            "n": int(m.sum()),
+            "n": nm,
             "hits": kk,
-            "hit_rate": kk / max(int(m.sum()), 1),
+            "hit_rate": kk / nm,
             "hit_rate_lo": lo,
             "hit_rate_hi": hi,
             "kupiec": kupiec_pof(r[m], q[m], alpha).to_dict(),

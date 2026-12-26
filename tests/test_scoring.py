@@ -123,3 +123,45 @@ def test_mcs_keeps_best_model() -> None:
     assert res.reps == 500 and res.seed == 1
     with pytest.raises(ValueError):
         model_confidence_set(losses[["best"]])
+
+
+def test_mcs_and_scoring_edge_cases() -> None:
+    x = np.arange(50.0)
+    # All-identical columns -> all included with p=1.0 (no IndexError)
+    res_eq = model_confidence_set(pd.DataFrame({"a": x, "b": x}), reps=50, seed=0)
+    assert res_eq.included == ("a", "b") and res_eq.excluded == ()
+    assert res_eq.pvalues == {"a": 1.0, "b": 1.0}
+
+    # Small-scale distinct losses must not be misclassified as identical or zero-variance
+    rng_s = np.random.default_rng(7)
+    df_small = pd.DataFrame(
+        {"good": rng_s.normal(0.0, 1e-13, 100), "bad": rng_s.normal(5e-13, 1e-13, 100)}
+    )
+    res_small = model_confidence_set(df_small, size=0.10, reps=200, block_size=5, seed=0)
+    assert "good" in res_small.included and "bad" in res_small.excluded
+
+    # Duplicate column names, boolean columns, and zero-variance pairs raise ValueError
+    with pytest.raises(ValueError, match="duplicate"):
+        model_confidence_set(pd.DataFrame(np.column_stack([x, x + 1]), columns=["a", "a"]))
+    with pytest.raises(ValueError, match="numeric"):
+        model_confidence_set(pd.DataFrame({"a": [True, False] * 10, "b": [False, True] * 10}))
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="zero-variance"):
+        model_confidence_set(
+            pd.DataFrame({"a": x, "b": x, "c": rng.normal(0, 1, 50)}), reps=50, seed=0
+        )
+    with pytest.raises(ValueError, match="zero-variance"):
+        model_confidence_set(pd.DataFrame({"a": x, "b": x + 1.0}), reps=50, seed=0)
+
+    # Empty LRV, bool/float lags & reps
+    with pytest.raises(ValueError):
+        newey_west_lrv(np.array([]), 0)
+    with pytest.raises(ValueError):
+        mean_with_ci(x, lags=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        diebold_mariano(x, x + 1.0, lags=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        model_confidence_set(
+            pd.DataFrame({"a": rng.normal(size=20), "b": rng.normal(size=20)}),
+            reps=True,  # type: ignore[arg-type]
+        )

@@ -16,7 +16,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
-from tailcheck._validation import as_float_1d, check_alpha, check_same_length
+from tailcheck._validation import (
+    as_float_1d,
+    check_alpha,
+    check_int,
+    check_same_length,
+    check_seed,
+)
 from tailcheck.esreg.covariance import SigmaEstimator, Sparsity, vcov_details
 from tailcheck.esreg.estimator import ESRegFit, esreg
 from tailcheck.esreg.gfuns import G1, G2
@@ -91,7 +97,7 @@ def esr_backtest(
     resample SE inflation from the misspecification cross-term and upper-tail skewness make it
     oversized (REPORT.md section 3.1). For constant forecasts in version 3, the redundant
     quantile slope is dropped and an intercept-only joint regression ``(r - e) ~ 1 | 1`` is
-    fitted (forcing ``iid`` sparsity and ``ind`` truncated variance, matching ``esreg``);
+    fitted (forcing ``iid`` sparsity, ``ind`` truncated variance, and ``misspec=False``);
     versions 1 and 2 remain undefined because their regression slopes are not identified. Too
     few negative quantile residuals, a failed fit or a non-positive-definite ES covariance
     give ``pvalue = nan`` with ``details["reason"]``; an indefinite Hessian ``Lambda`` (which
@@ -101,26 +107,26 @@ def esr_backtest(
     the scale of ``r``, ``e`` and ``q`` (percent, decimals or currency units).
     """
     alpha = check_alpha(alpha)
-    if version not in (1, 2, 3):
+    ver = check_int(version, "version")
+    if ver not in (1, 2, 3):
         raise ValueError("version must be 1, 2 or 3")
     ra, ea = as_float_1d(r, "r"), as_float_1d(e, "e")
     qa = as_float_1d(q, "q") if q is not None else None
     check_same_length(
         [ra, ea] + ([qa] if qa is not None else []), ["r", "e", "q"][: 2 + (qa is not None)]
     )
-    if n_boot < 0:
-        raise ValueError("n_boot must be >= 0")
-    if early_stopping < 0:
-        raise ValueError("early_stopping must be >= 0")
+    n_boot = check_int(n_boot, "n_boot", min_value=0)
+    early_stopping = check_int(early_stopping, "early_stopping", min_value=0)
+    seed = check_seed(seed)
     if sparsity not in get_args(Sparsity):
         raise ValueError(f"unknown sparsity estimator {sparsity!r}")
     if sigma_est not in get_args(SigmaEstimator):
         raise ValueError(f"unknown sigma estimator {sigma_est!r}")
-    name = f"esr_v{version}"
-    alt: Literal["two-sided", "less"] = "less" if version == 3 else "two-sided"
-    df = 2 if version in (1, 2) else None
+    name = f"esr_v{ver}"
+    alt: Literal["two-sided", "less"] = "less" if ver == 3 else "two-sided"
+    df = 2 if ver in (1, 2) else None
     n = len(ra)
-    y, xq, xe = _setup(ra, ea, qa, version)
+    y, xq, xe = _setup(ra, ea, qa, ver)
 
     def undefined(reason: str, extra: dict[str, Any] | None = None) -> BacktestResult:
         return BacktestResult(
@@ -154,7 +160,7 @@ def esr_backtest(
         cov_e = cov[kq:, kq:]
         if not _is_posdef(cov_e):
             return undefined("ES covariance not positive definite", {"coef": fit.coef.tolist()})
-        stat = _stat(version, fit.coef_e, cov_e)
+        stat = _stat(ver, fit.coef_e, cov_e)
     except (ValueError, RuntimeError, np.linalg.LinAlgError, ZeroDivisionError) as exc:
         return undefined(f"covariance failed: {exc}", {"coef": fit.coef.tolist()})
     if not math.isfinite(stat):
@@ -169,13 +175,13 @@ def esr_backtest(
         "n_local_searches": fit.n_local_searches,
         "sparsity": info["sparsity"],
         "sigma_est": info["sigma_est"],
-        "misspec": misspec,
+        "misspec": info["misspec"],
     }
     if info["warnings"]:
         details["warnings"] = list(info["warnings"])
     if xq is None:
         details["intercept_only_q"] = True
-    if version in (1, 2):
+    if ver in (1, 2):
         p = float(stats.chi2.sf(stat, 2))
         details["pvalue_two_sided"] = p
     else:
@@ -192,9 +198,9 @@ def esr_backtest(
             ce = cov_c[kq:, kq:]
             if not _is_posdef(ce):
                 raise ValueError("not positive definite")
-            st = _stat(version, fit.coef_e, ce)
+            st = _stat(ver, fit.coef_e, ce)
             details["pvalue_esback_g2pp"] = (
-                float(stats.chi2.sf(st, 2)) if version in (1, 2) else float(stats.norm.cdf(st))
+                float(stats.chi2.sf(st, 2)) if ver in (1, 2) else float(stats.norm.cdf(st))
             )
         except (ValueError, RuntimeError, np.linalg.LinAlgError):
             details["pvalue_esback_g2pp"] = math.nan
@@ -202,7 +208,7 @@ def esr_backtest(
     if n_boot > 0:
         details.update(
             _bootstrap(
-                version,
+                ver,
                 y,
                 xq,
                 xe,
@@ -254,6 +260,10 @@ def _bootstrap(
                 0,
                 int(rng.integers(1 << 31)),
             )
+            if hasattr(fb, "fitted"):
+                xi_b, _ = fb.fitted()
+                if int(np.sum(y[idx] - xi_b <= 0)) < MIN_TAIL_OBS:
+                    raise ValueError("too few bootstrap tail observations")
             cov_b, _ = vcov_details(
                 fb, sparsity, sigma_est, misspec, _esreg_compat_g2pp=esreg_compat_g2pp
             )

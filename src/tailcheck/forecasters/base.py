@@ -87,8 +87,22 @@ def rolling_forecast(
     model has a predictive distribution, the ``draws`` per block via ``on_block(t0, t1,
     block)`` (draws are not kept in memory by this function).
     """
+    from tailcheck._validation import check_int, check_seed
+
+    window = check_int(window, "window", min_value=1)
+    refit_every = check_int(refit_every, "refit_every", min_value=1)
+    oos_start = check_int(oos_start, "oos_start", min_value=0)
+    oos_end = check_int(oos_end, "oos_end", min_value=1)
+    n_draws = check_int(n_draws, "n_draws", min_value=0)
+    seed = check_seed(seed)
     if oos_start < window:
         raise ValueError("not enough history before the first forecast")
+    if oos_end <= oos_start:
+        raise ValueError(f"oos_end ({oos_end}) must exceed oos_start ({oos_start})")
+    if oos_end > len(r):
+        raise ValueError(f"oos_end ({oos_end}) exceeds return length ({len(r)})")
+    if not alphas:
+        raise ValueError("alphas must not be empty")
     rng = np.random.default_rng(seed)
     n = oos_end - oos_start
     na = len(alphas)

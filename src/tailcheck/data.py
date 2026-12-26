@@ -84,18 +84,29 @@ def timestamp_unit(values: np.ndarray) -> str:
 
 def parse_binance_zip(blob: bytes) -> pd.Series:
     """Close prices indexed by UTC date from one monthly 1d klines zip."""
-    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-        names = [n for n in zf.namelist() if n.endswith(".csv")]
-        if len(names) != 1:
-            raise DataError(f"expected one CSV in zip, got {names}")
-        raw = zf.read(names[0]).decode()
-    df = pd.read_csv(io.StringIO(raw), header=None)
-    if not pd.api.types.is_numeric_dtype(df[0]):  # a header row is present
-        df = pd.read_csv(io.StringIO(raw))
-        df.columns = range(df.shape[1])
-    t = df[0].to_numpy(dtype=np.int64)
-    unit = timestamp_unit(t)
-    dates = pd.to_datetime(t, unit=unit, utc=True).tz_convert(None).normalize()
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            names = [n for n in zf.namelist() if n.endswith(".csv")]
+            if len(names) != 1:
+                raise DataError(f"expected one CSV in zip, got {names}")
+            raw = zf.read(names[0]).decode()
+    except (zipfile.BadZipFile, UnicodeDecodeError) as exc:
+        raise DataError(f"invalid Binance zip archive: {exc}") from exc
+    try:
+        df = pd.read_csv(io.StringIO(raw), header=None)
+        if not pd.api.types.is_numeric_dtype(df[0]):  # a header row is present
+            df = pd.read_csv(io.StringIO(raw))
+            df.columns = range(df.shape[1])
+    except (pd.errors.EmptyDataError, pd.errors.ParserError, KeyError, ValueError) as exc:
+        raise DataError(f"unreadable Binance CSV: {exc}") from exc
+    if df.empty or df.shape[1] < 5:
+        raise DataError(f"Binance CSV has unexpected shape {df.shape}")
+    try:
+        t = df[0].to_numpy(dtype=np.int64)
+        unit = timestamp_unit(t)
+        dates = pd.to_datetime(t, unit=unit, utc=True).tz_convert(None).normalize()
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise DataError(f"unreadable Binance timestamps: {exc}") from exc
     close = pd.to_numeric(df[4], errors="coerce").to_numpy(dtype=float)
     _check_prices(close, names[0])
     return pd.Series(close, index=pd.DatetimeIndex(dates), name="close")

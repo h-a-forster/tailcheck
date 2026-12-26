@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import optimize, special, stats
 
+from tailcheck._validation import is_real_dtype
 from tailcheck.esreg.estimator import ESRegFit
 from tailcheck.esreg.gfuns import G2, g1_prime, g1_prime_prime, g2, g2_prime, g2_prime_prime
 from tailcheck.esreg.quantreg import (
@@ -109,17 +110,29 @@ def bandwidth_sj(x: ArrayLike, nbins: int = 20_000, max_exact: int = 10_000) -> 
     1,000 bins), which is O(n + nbins log nbins). The functional estimates include the
     diagonal terms and divide by ``n (n - 1)`` (Wand and Jones 1995, sec. 3.6).
     """
-    xa = np.asarray(x, dtype=np.float64)
+    raw = np.asarray(x)
+    if raw.dtype == np.bool_ or (raw.size > 0 and not is_real_dtype(raw.dtype)):
+        raise ValueError(f"x must contain real numeric values, got dtype {raw.dtype}")
+    xa = raw.astype(np.float64, copy=False)
     xa = xa[np.isfinite(xa)]
     n = len(xa)
     if n < 2:
         raise ValueError("need at least 2 finite values")
-    iqr = float(np.subtract(*np.percentile(xa, [75, 25])))
-    sd = float(np.std(xa, ddof=1))
-    scale = min(sd, iqr / 1.349) if iqr > 0 else sd
-    if scale <= 0:
+    # Standardize to unit scale before computing powers h**5, h**7 so extreme scales
+    # (e.g. 1e±50) never overflow or underflow float64.
+    center = float(np.median(xa))
+    xc = xa - center
+    max_abs = float(np.max(np.abs(xc)))
+    if max_abs <= 0.0:
         raise ValueError("data have zero spread")
-    xs = np.sort(xa)
+    xu = xc / max_abs
+    iqr_u = float(np.subtract(*np.percentile(xu, [75, 25])))
+    sd_u = float(np.std(xu, ddof=1))
+    scale_u = min(sd_u, iqr_u / 1.349) if iqr_u > 0 else sd_u
+    if scale_u <= 0:
+        raise ValueError("data have zero spread")
+    scale = scale_u * max_abs
+    xs = np.sort(xu / scale_u)
     if n <= max_exact:
         dmax = float(xs[-1] - xs[0])  # equals max |x_i - x_j| exactly
         edges = np.linspace(0.0, dmax * (1 + 1e-12) + 1e-300, nbins + 1)
@@ -140,18 +153,22 @@ def bandwidth_sj(x: ArrayLike, nbins: int = 20_000, max_exact: int = 10_000) -> 
             (2 * (cnt * _phi6(d / h)).sum() + n * _phi6(np.zeros(1))[0]) / (n * (n - 1) * h**7)
         )
 
-    a = 1.24 * scale * n ** (-1 / 7)
-    b = 1.23 * scale * n ** (-1 / 9)
+    a = 1.24 * n ** (-1 / 7)
+    b = 1.23 * n ** (-1 / 9)
     c1 = 1 / (2 * math.sqrt(math.pi) * n)
     td = -tdh(b)
-    if not td > 0:
+    sa = sdh(a)
+    if not (math.isfinite(td) and td > 0 and math.isfinite(sa) and sa > 0):
         raise RuntimeError("Sheather-Jones: non-positive pilot estimate")
-    alph2 = 1.357 * (sdh(a) / td) ** (1 / 7)
+    alph2 = 1.357 * (sa / td) ** (1 / 7)
 
     def eq(h: float) -> float:
-        return float((c1 / sdh(alph2 * h ** (5 / 7))) ** (1 / 5) - h)
+        sv = sdh(alph2 * h ** (5 / 7))
+        if not (math.isfinite(sv) and sv > 0):
+            raise RuntimeError("Sheather-Jones: non-positive density curvature estimate")
+        return float((c1 / sv) ** (1 / 5) - h)
 
-    hmax = 1.144 * scale * n ** (-1 / 5)
+    hmax = 1.144 * n ** (-1 / 5)
     lo, hi = 0.1 * hmax, hmax
     for _ in range(20):
         if eq(lo) * eq(hi) < 0:
@@ -159,7 +176,7 @@ def bandwidth_sj(x: ArrayLike, nbins: int = 20_000, max_exact: int = 10_000) -> 
         lo, hi = lo / 1.2, hi * 1.2
     else:  # pragma: no cover - pathological data
         raise RuntimeError("Sheather-Jones: no sign change found")
-    return float(optimize.brentq(eq, lo, hi, xtol=0.1 * lo / 1e3))
+    return float(optimize.brentq(eq, lo, hi, xtol=0.1 * lo / 1e3)) * scale
 
 
 def location_scale_fit(y: Arr, x: Arr) -> tuple[Arr, Arr]:
@@ -174,14 +191,18 @@ def location_scale_fit(y: Arr, x: Arr) -> tuple[Arr, Arr]:
     s0 = x @ phi0
     if np.min(s0) <= 0:
         phi0[0] += -np.min(s0) + 0.1 * max(float(np.mean(absres)), 1e-8)
+    if float(np.max(absres)) <= 1e-12 * max(1.0, float(np.max(np.abs(y)))):
+        return sy * (x @ zeta0), sy * (x @ phi0)
     p0 = np.concatenate([zeta0, phi0])
 
     def nll(p: Arr) -> float:
-        mu = x @ p[:k]
-        s = x @ p[k:]
-        if np.any(s <= 0):
-            return 1e300
-        return float(np.sum(np.log(s) + 0.5 * ((y - mu) / s) ** 2))
+        with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+            mu = x @ p[:k]
+            s = x @ p[k:]
+            if not np.all(np.isfinite(s)) or np.any(s <= 0):
+                return 1e300
+            val = float(np.sum(np.log(s) + 0.5 * ((y - mu) / s) ** 2))
+            return val if math.isfinite(val) else 1e300
 
     best = p0
     for method in ("BFGS", "Nelder-Mead"):
@@ -296,7 +317,10 @@ def vcov_details(
     eta = xe @ be
     info: dict[str, Any] = {"warnings": []}
     if kq == 1 and ke == 1:
-        sparsity, sigma_est = "iid", "ind"
+        # An intercept-only model cannot be functionally misspecified; disabling misspec
+        # avoids O(1/n) order-statistic discretization error amplified by 1/alpha^3 when
+        # n * alpha is non-integer.
+        sparsity, sigma_est, misspec = "iid", "ind", False
     info["sparsity"], info["sigma_est"], info["misspec"] = sparsity, sigma_est, misspec
     h, warn = bandwidth(n, alpha, bandwidth_type)
     info["bandwidth"] = h

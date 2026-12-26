@@ -8,13 +8,16 @@ from typing import Any
 
 import numpy as np
 
+from tailcheck._validation import as_float_1d, check_alpha
 from tailcheck.forecasters.base import Arr, BlockForecast
 
 
 def empirical_var_es(x: Arr, alpha: float) -> tuple[float, float]:
     """k = ceil(n alpha); VaR = k-th order statistic, ES = mean of the k smallest."""
-    k = max(1, math.ceil(len(x) * alpha - 1e-12))
-    part = np.partition(x, k - 1)[:k]
+    xa = as_float_1d(x, "x")
+    alpha = check_alpha(alpha)
+    k = max(1, math.ceil(len(xa) * alpha - 1e-12))
+    part = np.partition(xa, k - 1)[:k]
     return float(part.max()), float(part.mean())
 
 

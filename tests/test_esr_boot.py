@@ -266,3 +266,53 @@ def test_bootstrap_v1_wald_uses_resample_covariance(monkeypatch: pytest.MonkeyPa
     out = _scripted_bootstrap(monkeypatch, 1, full, boots)
     # upper tail: T* >= 2.5 for 4 and 9 -> (1 + 2) / (4 + 1)
     assert out["pvalue_bootstrap"] == pytest.approx(3 / 5)
+
+
+def test_collect_boot_exact_uses_le_threshold_and_validates_max_minutes(tmp_path: Path) -> None:
+    """Discrete exact bootstrap p-values (1+count)/(B+1) must reject on <= level (B=19,99)."""
+    from tailcheck.checkpoint import store_for
+    from tailcheck.study.runner import load_config
+
+    cfg_path = _cfg(
+        tmp_path,
+        [
+            {
+                "mode": "exact",
+                "dgp": "garch-t5",
+                "n": 1000,
+                "alpha": 0.025,
+                "versions": [3],
+                "reps": 2,
+                "n_boot": 19,
+            }
+        ],
+    )
+    cfg = load_config(cfg_path)
+    store = store_for(cfg)
+    store.write(
+        "exact|garch-t5|1000|0.025|0",
+        {
+            "family": "esr_boot",
+            "mode": "exact",
+            "dgp": "garch-t5",
+            "n": 1000,
+            "alpha": 0.025,
+            "reps": 2,
+            "n_boot": 19,
+            "seconds_per_rep": 0.1,
+            "results": {
+                "esr_v3": {
+                    "t0": [-2.0, 0.5],
+                    "t_star": [math.nan, math.nan],
+                    "p_asym": [0.02, 0.70],
+                    "p_boot": [0.05, 0.50],  # 1/(19+1) == 0.05 must reject at level=0.05
+                }
+            },
+        },
+    )
+    df = collect_boot(cfg_path)
+    assert df.iloc[0]["boot_rate"] == pytest.approx(0.5)
+
+    for bad in (math.nan, 0.0, -1.0, True):
+        with pytest.raises(ValueError, match="max_minutes"):
+            run_boot_mc(cfg_path, max_minutes=bad)  # type: ignore[arg-type]

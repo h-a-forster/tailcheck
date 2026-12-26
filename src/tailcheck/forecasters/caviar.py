@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 from scipy import optimize, signal
 
+from tailcheck._validation import as_float_1d, check_alpha, check_int
 from tailcheck.forecasters.base import Arr, BlockForecast
 
 N_INIT = 300
@@ -32,26 +33,31 @@ class SAVFit:
     q0: float
     es_ratio: float
     loss: float
+    scale: float = 1.0
 
 
 def fit_sav(
     window: Arr, alpha: float, rng: np.random.Generator, n_random: int = 2000, n_best: int = 10
 ) -> SAVFit:
     """Check-loss estimate with random starts, the best ``n_best`` refined by Nelder-Mead."""
-    if len(window) < 2:
+    wa = as_float_1d(window, "window")
+    alpha = check_alpha(alpha)
+    n_random = check_int(n_random, "n_random", min_value=1)
+    n_best = check_int(n_best, "n_best", min_value=1)
+    if len(wa) < 2:
         raise ValueError("CAViaR-SAV requires at least 2 observations")
-    q0 = float(np.quantile(window[:N_INIT], alpha))
-    qemp = float(np.quantile(window, alpha))
-    mabs = float(np.mean(np.abs(window)))
+    q0 = float(np.quantile(wa[:N_INIT], alpha))
+    qemp = float(np.quantile(wa, alpha))
+    mabs = float(np.mean(np.abs(wa)))
     if not (np.isfinite(mabs) and mabs > 0.0):
         raise ValueError("CAViaR-SAV requires returns with positive mean absolute value")
 
     def obj(b: Arr) -> float:
         if not 0.0 <= b[1] < 1.0:
-            return 1e10
-        q = sav_path(b, window[:-1], q0)
-        val = check_loss(window, q, alpha)
-        return val if np.isfinite(val) else 1e10
+            return float(np.inf)
+        q = sav_path(b, wa[:-1], q0)
+        val = check_loss(wa, q, alpha)
+        return val if np.isfinite(val) else float(np.inf)
 
     b1 = rng.uniform(0.0, 1.0, n_random)
     w = rng.uniform(0.0, 1.0, n_random)
@@ -71,10 +77,10 @@ def fit_sav(
             best = res
     assert best is not None
     b = np.asarray(best.x, dtype=np.float64)
-    q = sav_path(b, window[:-1], q0)
-    hit = (window <= q) & (q < 0)
-    ratio = float(np.mean(window[hit] / q[hit])) if hit.any() else 1.0
-    return SAVFit(b, q0, max(1.0, ratio), float(best.fun))
+    q = sav_path(b, wa[:-1], q0)
+    hit = (wa <= q) & (q < 0)
+    ratio = float(np.mean(wa[hit] / q[hit])) if hit.any() else 1.0
+    return SAVFit(b, q0, max(1.0, ratio), float(best.fun), scale=mabs)
 
 
 class CaviarSAV:
@@ -84,8 +90,8 @@ class CaviarSAV:
     has_distribution = False
 
     def __init__(self, n_random: int = 2000, n_best: int = 10) -> None:
-        self.n_random = n_random
-        self.n_best = n_best
+        self.n_random = check_int(n_random, "n_random", min_value=1)
+        self.n_best = check_int(n_best, "n_best", min_value=1)
 
     def fit(self, window: Arr, alphas: Sequence[float], rng: np.random.Generator) -> Any:
         return {a: fit_sav(window, a, rng, self.n_random, self.n_best) for a in alphas}
@@ -107,6 +113,7 @@ class CaviarSAV:
             f: SAVFit = state[a]
             path = sav_path(f.b, r[start : t1 - 1], f.q0)  # path[i] is the forecast for start+i
             qq = path[t0 - start : t1 - start]
-            q[:, j] = np.minimum(qq, -1e-8)
+            floor = -1e-8 * min(1.0, f.scale)
+            q[:, j] = np.minimum(qq, floor)
             e[:, j] = f.es_ratio * q[:, j]
         return BlockForecast(q, e, None, None)

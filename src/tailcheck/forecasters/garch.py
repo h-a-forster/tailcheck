@@ -36,12 +36,17 @@ def fit_gjr(window: Arr, dist: Literal["normal", "t"]) -> GJRParams:
     """Fit a constant-mean GJR-GARCH(1,1) with ``arch`` (``dist`` 'normal' or 't')."""
     from arch import arch_model
 
-    m = arch_model(window, mean="Constant", vol="GARCH", p=1, o=1, q=1, dist=dist, rescale=False)
+    from tailcheck._validation import as_float_1d
+
+    wa = as_float_1d(window, "window")
+    if len(wa) < 2 or float(np.ptp(wa)) == 0.0:
+        raise ValueError("GJR-GARCH requires non-constant returns in the estimation window")
+    m = arch_model(wa, mean="Constant", vol="GARCH", p=1, o=1, q=1, dist=dist, rescale=False)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = m.fit(disp="off", show_warning=False)
     p = res.params
-    e0 = window - window.mean()  # arch computes the backcast from the starting residuals
+    e0 = wa - wa.mean()  # arch computes the backcast from the starting residuals
     tau = min(75, len(e0))
     w = 0.94 ** np.arange(tau)
     w /= w.sum()
@@ -61,10 +66,15 @@ def gjr_filter(p: GJRParams, r: Arr) -> Arr:
     e = r - p.mu
     n = len(e)
     s2 = np.empty(n + 1)
-    s2[0] = p.omega + (p.alpha + 0.5 * p.gamma) * p.backcast + p.beta * p.backcast
+    omega = max(p.omega, 0.0)
+    alpha = max(p.alpha, 0.0)
+    beta = max(p.beta, 0.0)
+    alpha_neg = max(alpha + p.gamma, 0.0)
+    alpha_half = max(alpha + 0.5 * p.gamma, 0.0)
+    s2[0] = max(omega + (alpha_half + beta) * max(p.backcast, 0.0), 0.0)
     for t in range(1, n + 1):
         et = e[t - 1]
-        s2[t] = p.omega + (p.alpha + (p.gamma if et < 0 else 0.0)) * et * et + p.beta * s2[t - 1]
+        s2[t] = max(omega + (alpha_neg if et < 0 else alpha) * et * et + beta * s2[t - 1], 0.0)
     return s2
 
 
@@ -83,6 +93,8 @@ class _GarchBase:
     def _fit_common(self, window: Arr) -> _GarchState:
         p = fit_gjr(window, self.dist)
         s2 = gjr_filter(p, window)[:-1]
+        if np.any(s2 <= 0):
+            raise ValueError("GJR-GARCH conditional variance is non-positive on estimation window")
         z = (window - p.mu) / np.sqrt(s2)
         return _GarchState(p, z)
 
@@ -196,6 +208,8 @@ def fit_gpd_tail(z: Arr, tail_fraction: float) -> GPDTail:
         raise ValueError(f"need more than {k} observations for tail_fraction={tail_fraction}")
     u = float(loss[k])
     y = loss[:k] - u
+    if not np.any(y > 0):
+        raise ValueError("exceedances above the tail threshold are all zero")
     method = "mle"
     xi = beta = math.nan
     try:
@@ -225,6 +239,10 @@ def gpd_var_es(t: GPDTail, alpha: float) -> tuple[float, float]:
         raise ValueError("GPD tail parameters must have beta > 0, k > 0 and n > 0")
     if t.xi >= 1.0:
         raise ValueError(f"GPD expected shortfall is infinite for xi >= 1 (got {t.xi})")
+    if alpha >= t.k / t.n:
+        raise ValueError(
+            f"alpha ({alpha}) must be strictly less than the tail fraction k/n ({t.k / t.n:.4g})"
+        )
     ratio = t.n * alpha / t.k
     if abs(t.xi) < 1e-6:
         var = t.u - t.beta * math.log(ratio)

@@ -15,7 +15,13 @@ import pandas as pd
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
-from tailcheck._validation import as_float_1d, check_alpha, check_same_length
+from tailcheck._validation import (
+    as_float_1d,
+    check_alpha,
+    check_int,
+    check_same_length,
+    check_seed,
+)
 from tailcheck.results import BacktestResult
 
 
@@ -32,10 +38,12 @@ def fz0_loss(r: ArrayLike, q: ArrayLike, e: ArrayLike, alpha: float) -> NDArray[
 
 def newey_west_lrv(d: NDArray[np.float64], lags: int) -> float:
     """Bartlett-kernel long-run variance of ``d`` (demeaned)."""
-    u = d - d.mean()
+    da = as_float_1d(d, "d")
+    lags = check_int(lags, "lags", min_value=0)
+    u = da - da.mean()
     t = len(u)
     lrv = float(u @ u) / t
-    for k in range(1, lags + 1):
+    for k in range(1, min(lags, t - 1) + 1):
         w = 1.0 - k / (lags + 1)
         lrv += 2 * w * float(u[k:] @ u[:-k]) / t
     return lrv
@@ -48,12 +56,9 @@ def default_lags(t: int) -> int:
 def mean_with_ci(x: ArrayLike, lags: int | None = None, level: float = 0.95) -> dict[str, float]:
     """Mean with a Newey-West confidence interval."""
     xa = as_float_1d(x, "x")
-    if not 0 < level < 1:
-        raise ValueError("level must be in (0, 1)")
+    level = check_alpha(level, "level")
     t = len(xa)
-    lags = default_lags(t) if lags is None else int(lags)
-    if lags < 0:
-        raise ValueError("lags must be >= 0")
+    lags = default_lags(t) if lags is None else check_int(lags, "lags", min_value=0)
     se = math.sqrt(max(newey_west_lrv(xa, lags), 0.0) / t)
     z = float(stats.norm.ppf(0.5 + level / 2))
     m = float(xa.mean())
@@ -76,9 +81,7 @@ def diebold_mariano(
     if t < 3:
         raise ValueError("need at least 3 observations")
     d = la - lb
-    lags = default_lags(t) if lags is None else int(lags)
-    if lags < 0:
-        raise ValueError("lags must be >= 0")
+    lags = default_lags(t) if lags is None else check_int(lags, "lags", min_value=0)
     lrv = newey_west_lrv(d, lags)
     if not lrv > 0:
         return BacktestResult(
@@ -144,19 +147,51 @@ def model_confidence_set(
 
     if not isinstance(losses, pd.DataFrame) or losses.shape[1] < 2:
         raise ValueError("losses must be a DataFrame with at least 2 model columns")
+    if losses.columns.duplicated().any():
+        raise ValueError("losses must not contain duplicate column names")
     if len(losses) < 2:
         raise ValueError("losses must have at least 2 observations")
-    if not np.all(np.isfinite(losses.to_numpy(dtype=float))):
+    if any(
+        pd.api.types.is_bool_dtype(dt)
+        or pd.api.types.is_complex_dtype(dt)
+        or not pd.api.types.is_numeric_dtype(dt)
+        for dt in losses.dtypes
+    ):
+        raise ValueError("losses must contain only real numeric (non-boolean) columns")
+    arr = losses.to_numpy(dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
         raise ValueError("losses contain NaN or infinite values")
-    if not 0 < size < 1:
-        raise ValueError("size must be in (0, 1)")
-    if reps < 1:
-        raise ValueError("reps must be positive")
+    size = check_alpha(size, "size")
+    reps = check_int(reps, "reps", min_value=1)
     if method not in ("R", "max"):
         raise ValueError("method must be 'R' or 'max'")
-    bs = int(math.ceil(math.sqrt(len(losses)))) if block_size is None else int(block_size)
-    if bs < 1:
-        raise ValueError("block_size must be positive")
+    bs = (
+        int(math.ceil(math.sqrt(len(losses))))
+        if block_size is None
+        else check_int(block_size, "block_size", min_value=1)
+    )
+    seed = check_seed(seed)
+    scale = float(np.max(np.abs(arr)))
+    if np.allclose(arr, arr[:, :1], rtol=0.0, atol=1e-12 * scale):
+        cols = tuple(str(c) for c in losses.columns)
+        return MCSResult(
+            included=cols,
+            excluded=(),
+            pvalues={c: 1.0 for c in cols},
+            size=size,
+            method=method,
+            reps=reps,
+            block_size=bs,
+            seed=seed,
+        )
+    m_cols = arr.shape[1]
+    for i in range(m_cols):
+        for j in range(i + 1, m_cols):
+            diff = arr[:, i] - arr[:, j]
+            if float(np.std(diff)) <= 1e-12 * scale:
+                raise ValueError(
+                    "losses contain pairs of models with zero-variance loss differences"
+                )
     mcs = MCS(
         losses.astype(float),
         size=size,

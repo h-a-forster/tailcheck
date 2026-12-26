@@ -228,3 +228,56 @@ def test_fast_size_kupiec_christoffersen() -> None:
     # The independence LR is known to be conservative when hits are rare (about 12 expected
     # here, so n11 is usually 0 and the chi2(1) approximation is poor): only an upper bound.
     assert rej["ind"] / reps <= 0.09, rej
+
+
+def test_christoffersen_all_symmetric_degenerate_reasons() -> None:
+    all_hits = christoffersen_independence(*_from_hits(np.ones(20)), 0.01)
+    assert all_hits.statistic == 0.0 and all_hits.pvalue == 1.0
+    assert "all observations" in all_hits.details["reason"]
+
+    last_hit = np.zeros(20)
+    last_hit[-1] = 1
+    r_last = christoffersen_independence(*_from_hits(last_hit), 0.01)
+    assert r_last.statistic == 0.0 and r_last.pvalue == 1.0
+    assert "no transitions out of a hit" in r_last.details["reason"]
+
+    first_nonhit = np.ones(20)
+    first_nonhit[0] = 0
+    r_f0 = christoffersen_independence(*_from_hits(first_nonhit), 0.01)
+    assert r_f0.statistic == 0.0 and r_f0.pvalue == 1.0
+    assert "no transitions into a non-exceedance" in r_f0.details["reason"]
+
+    last_nonhit = np.ones(20)
+    last_nonhit[-1] = 0
+    r_l0 = christoffersen_independence(*_from_hits(last_nonhit), 0.01)
+    assert r_l0.statistic == 0.0 and r_l0.pvalue == 1.0
+    assert "no transitions out of a non-exceedance" in r_l0.details["reason"]
+
+
+def test_dq_extreme_scales_and_strict_validation() -> None:
+    rng = np.random.default_rng(11)
+    s = np.exp(rng.normal(0, 0.3, 600))
+    r0, q0 = s * rng.standard_normal(600), -1.96 * s
+    base = dynamic_quantile(r0, q0, 0.025)
+    for c in (1e-200, 1e155):
+        scaled = dynamic_quantile(r0 * c, q0 * c, 0.025)
+        assert scaled.df == base.df
+        assert scaled.statistic == pytest.approx(base.statistic, rel=1e-10)
+
+    # Underdetermined design (T=7, lags=4, include_var=True -> nobs=3 <= 6 regressors)
+    with pytest.raises(ValueError, match="observations"):
+        dynamic_quantile(r0[:7], q0[:7], 0.025, lags=4, include_var=True)
+    # Reject bools, floats for int, and None for alpha
+    for bad_lags in (True, False, 1.5, -1):
+        with pytest.raises(ValueError):
+            dynamic_quantile(r0, q0, 0.025, lags=bad_lags)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        kupiec_pof([True, False, True], [-1.0, -1.0, -1.0], 0.05)
+    with pytest.raises(ValueError):
+        kupiec_pof(r0, q0, None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        kupiec_pof(r0, q0, True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="real numeric"):
+        kupiec_pof([1.0 + 1j, -2.0, -3.0], [-1.0, -1.0, -1.0], 0.05)
+    with pytest.raises(ValueError, match="real number"):
+        kupiec_pof(r0, q0, 0.05 + 0j)  # type: ignore[arg-type]

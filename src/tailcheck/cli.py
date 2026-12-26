@@ -111,7 +111,13 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     import numpy as np
     import pandas as pd
 
-    from tailcheck._validation import as_float_1d, check_alpha, check_same_length
+    from tailcheck._validation import (
+        as_float_1d,
+        check_alpha,
+        check_int,
+        check_same_length,
+        check_seed,
+    )
     from tailcheck.es_tests import mcneil_frey
     from tailcheck.esr_backtest import esr_backtest
     from tailcheck.scoring import fz0_loss, mean_with_ci
@@ -123,6 +129,9 @@ def cmd_backtest(args: argparse.Namespace) -> int:
         traffic_light,
     )
 
+    a = check_alpha(args.alpha)
+    n_boot = check_int(args.n_boot, "n_boot", min_value=1)
+    seed = check_seed(args.seed)
     df = pd.read_csv(args.csv)
     missing = {"r", "q", "e"} - set(df.columns)
     if missing:
@@ -139,17 +148,16 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     check_same_length([arrays[c] for c in cols], cols)
     r, q, e = arrays["r"], arrays["q"], arrays["e"]
     sigma = arrays.get("sigma")
-    a = check_alpha(args.alpha)
     # compute everything before printing, so bad input fails with a clean error
     results = [
         kupiec_pof(r, q, a),
         christoffersen_independence(r, q, a),
         christoffersen_cc(r, q, a),
         dynamic_quantile(r, q, a),
-        mcneil_frey(r, q, e, sigma=sigma, n_boot=args.n_boot, seed=args.seed),
+        mcneil_frey(r, q, e, sigma=sigma, n_boot=n_boot, seed=seed),
     ]
     if not args.no_esr:
-        results += [esr_backtest(r, e, a, v, q=q, seed=args.seed) for v in (1, 2, 3)]
+        results += [esr_backtest(r, e, a, v, q=q, seed=seed) for v in (1, 2, 3)]
     tl = traffic_light(r, q, a)
     hits = int(np.sum(r <= q))
     print(f"n = {len(r)}, alpha = {a}, hits = {hits} (expected {a * len(r):.1f})")

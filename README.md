@@ -57,7 +57,8 @@ knowledge, no other Python package implements ESR or Acerbi-Szekely, searched 20
    only test whose 95% Wilson interval covers 5% in all 45 size cells (4.6–5.4%). Asymptotic strict
    ESR (v1) is oversized below $n = 5{,}000$ (11.7% at $n = 500, \alpha = 1\%$; 6.8–8.6% at
    $n = 500\text{–}2{,}000, \alpha = 2.5\%$; nominal 4.1–4.2% at $n = 5{,}000$), Dynamic Quantile
-   stays oversized at $\alpha = 1\%$ even at $n = 5{,}000$ (7.4–17.9%), and Christoffersen
+   stays oversized at $\alpha = 1\%$ across all sample sizes (up to 17.9% at $n = 500$, still
+   7.4–7.9% at $n = 5{,}000$), and Christoffersen
    independence flips from undersized (1.2–2.7%) to oversized (6.5–7.1%) at $n = 5{,}000, \alpha = 2.5\%$.
 2. **Asymptotic one-sided ESR v3 is severely conservative—the one-sided bootstrap fixes it and
    nearly doubles power.** Under the null, asymptotic v3 rejects 0.0–2.2% at 5% in both `tailcheck`

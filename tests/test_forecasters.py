@@ -165,3 +165,67 @@ def test_draws_shapes_all_distribution_models() -> None:
         )
         assert blocks[0].draws is not None and blocks[0].draws.shape == (5, 50)
         assert np.all(np.isfinite(blocks[0].draws))
+
+
+def test_gjr_negative_gamma_clamp_and_constant_window_rejection() -> None:
+    import warnings
+
+    from tailcheck.forecasters import EVTPot, FilteredHS, GJRGarchT
+    from tailcheck.forecasters.garch import GJRParams
+
+    # Tiny negative gamma violating alpha + gamma >= 0 must never yield s2 < 0 on OOS shocks
+    p = GJRParams(mu=0.0, omega=1e-4, alpha=0.0, gamma=-1e-8, beta=0.9, nu=5.0, backcast=1.0)
+    s2 = gjr_filter(p, np.array([-1e10, 0.0]))
+    assert np.all(s2 >= 0.0) and np.all(np.isfinite(np.sqrt(s2)))
+
+    rng = np.random.default_rng(77)
+    r = rng.standard_normal(100)
+    r[50] = -1e6
+    r_oos = np.concatenate([r, [-1e10, 0.0]])
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = rolling_forecast(GJRGarchT(), r_oos, 100, 102, 100, 10, [0.025], seed=0)
+    assert np.all(np.isfinite(out["q"])) and np.all(np.isfinite(out["sigma"]))
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    # Constant zero window raises cleanly across all GARCH forecasters (never silent NaN)
+    for model in (GJRGarchT(), FilteredHS(), EVTPot()):
+        with pytest.raises(ValueError, match="non-constant"):
+            rolling_forecast(model, np.zeros(120), 100, 110, 100, 5, [0.025], seed=0)
+
+
+def test_caviar_scales_and_forecaster_bounds_validation() -> None:
+    from tailcheck.forecasters import CaviarSAV, HistoricalSimulation
+
+    # Large scale must keep 0 <= b1 < 1 (inf penalty instead of hard-coded 1e10)
+    r_big = np.random.default_rng(77).standard_normal(100) * 1e12
+    fit_big = fit_sav(r_big, 0.05, np.random.default_rng(0), n_random=50, n_best=3)
+    assert 0.0 <= fit_big.b[1] < 1.0
+
+    # Small scale must not clamp VaR to -1e-8
+    r_small = np.random.default_rng(77).standard_normal(120) * 1e-12
+    out_small = rolling_forecast(
+        CaviarSAV(n_random=50, n_best=2), r_small, 100, 105, 100, 10, [0.05], seed=0
+    )
+    assert np.all(np.abs(out_small["q"]) < 1e-9)
+
+    with pytest.raises(ValueError):
+        fit_sav(np.random.default_rng(0).standard_normal(50), 0.05, np.random.default_rng(0), 10, 0)
+    with pytest.raises(ValueError):
+        empirical_var_es(np.array([np.nan, -1.0, 0.0, 1.0]), 0.25)
+    with pytest.raises(ValueError, match="all zero"):
+        fit_gpd_tail(np.zeros(100), 0.10)
+    tail = fit_gpd_tail(np.random.default_rng(1).standard_normal(200), 0.10)
+    with pytest.raises(ValueError, match="tail fraction"):
+        gpd_var_es(tail, 0.5)
+
+    r50 = np.random.default_rng(0).standard_normal(50)
+    hs = HistoricalSimulation()
+    for bad in (
+        (20, 30, 20, -1),
+        (20, 60, 20, 5),
+        (20, 20, 20, 5),
+        (20, 30, 0, 5),
+    ):
+        with pytest.raises(ValueError):
+            rolling_forecast(hs, r50, *bad, [0.05])

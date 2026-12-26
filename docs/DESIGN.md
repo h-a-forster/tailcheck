@@ -280,7 +280,7 @@ Nuisance estimators:
 - **Bandwidth** (Hall-Sheather 1988, tau = 0.05):
   `h = n^{-1/3} z_{1-tau/2}^{2/3} [1.5 phi(z_alpha)^2 / (2 z_alpha^2 + 1)]^{1/3}`.
   Also Bofinger: `h = n^{-1/5} [4.5 phi(z_alpha)^4 / (2 z_alpha^2 + 1)^2]^{1/5}`, and
-  Chamberlain: `h = z_{1-alpha/2} sqrt(tau(1-tau)/n)`.
+  Chamberlain: `h = z_{1-tau/2} sqrt(alpha(1-alpha)/n)`.
   Reference: n=1000, alpha=0.025 gives h = 0.01313628; n=2000, alpha=0.025 gives 0.01042628;
   n=500, alpha=0.01 gives 0.00884657. Edge case: n=250, alpha=0.01 gives h = 0.011146 > alpha,
   so `alpha - h < 0`. Then shrink h to `0.9 min(alpha, 1-alpha)` and add a warning to
@@ -301,7 +301,9 @@ Nuisance estimators:
   solve-the-equation bandwidth, the truncated first and second moments up to beta by trapezoidal
   integration on a 1000-point grid, and `v = sigma^2 (m2/m0 - (m1/m0)^2)`. Any non-finite
   value falls back to `ind` with a warning in `details`.
-- **Intercept-only case** (kq = ke = 1): force `iid` + `ind`, as esreg does. Oracle: DB 2019
+- **Intercept-only case** (kq = ke = 1): force `iid` + `ind` + `misspec=False` (an
+  intercept-only model cannot be functionally misspecified, and keeping `misspec=True` amplifies
+  O(1/n) order-statistic rounding error by `1/alpha^3` when `n * alpha` is non-integer). Oracle: DB 2019
   Remark 2.10. For an iid sample, `n Cov = Sigma` with
   `Sigma11 = alpha(1-alpha)/f(q)^2`, `Sigma12 = (1-alpha)(q - e)/f(q)`,
   `Sigma22 = v/alpha + (1-alpha)/alpha (q - e)^2`, independent of G1/G2.
@@ -323,8 +325,8 @@ defaults).
 
 Constant forecasts give `nan` with a reason in versions 1 and 2 (the regression slopes are
 not identified). In version 3, constant forecasts drop the redundant quantile slope and fit
-the intercept-only joint regression `(r - e) ~ 1 | 1` (forcing `iid` sparsity and `ind`
-truncated variance, as in `esreg`).
+the intercept-only joint regression `(r - e) ~ 1 | 1` (forcing `iid` sparsity, `ind`
+truncated variance, and `misspec=False`).
 
 The primary p-value is two-sided for v1/v2 and one-sided ("less") for v3. In v3 a negative
 intercept means the realized ES of r - e is below 0, so risk is underestimated. `details`

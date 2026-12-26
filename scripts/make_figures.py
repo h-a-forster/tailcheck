@@ -1,4 +1,4 @@
-"""Generate publication-quality figures for README.md from committed ``results/`` files.
+"""Generate figures for README.md and REPORT.md from committed ``results/`` files.
 
 Run from the repository root::
 

@@ -37,6 +37,8 @@ def esr_loss(
 ) -> NDArray[np.float64]:
     """Per-observation Fissler-Ziegel loss; with the defaults it equals FZ0 exactly."""
     alpha = check_alpha(alpha)
+    if isinstance(g1, bool) or isinstance(g2, bool):
+        raise ValueError("g1 and g2 must be G1/G2 enum values or integers, not bool")
     ra, qa, ea = as_float_1d(r, "r"), as_float_1d(q, "q"), as_float_1d(e, "e")
     check_same_length([ra, qa, ea], ["r", "q", "e"])
     if G2(g2) in NEGATIVE_DOMAIN and np.any(ea >= 0):

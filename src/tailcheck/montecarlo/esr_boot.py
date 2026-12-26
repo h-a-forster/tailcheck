@@ -149,6 +149,10 @@ def run_boot_mc(
 ) -> RunResult:
     from tailcheck import __version__
 
+    if max_minutes is not None and (
+        isinstance(max_minutes, bool) or not math.isfinite(max_minutes) or max_minutes <= 0
+    ):
+        raise ValueError(f"max_minutes must be a finite positive number, got {max_minutes!r}")
     cfg = load_config(cfg_path)
     out_dir = Path(cfg["run"]["out_dir"])
     store = store_for(cfg, force_new=force_new, inputs={"tailcheck": __version__})
@@ -262,7 +266,7 @@ def collect_boot(cfg_path: Path) -> pd.DataFrame:
             }
         else:
             pb = arr["p_boot"]
-            k = int(np.sum(pb[~np.isnan(pb)] < level))
+            k = int(np.sum(pb[~np.isnan(pb)] <= level))
             lo, hi = wilson(k, reps)
             row |= {
                 "boot_rate": k / reps,

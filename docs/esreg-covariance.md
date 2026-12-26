@@ -87,7 +87,7 @@ enter. DGP-(2) of DB 2019, n = 1000, alpha = 0.025, (G1, G2) = (2, 1).
 | nid / scl_N | TRUE | 3.2 with the correct G2''; 4e-6 with esreg's G2'' |
 | nid / scl_sp | FALSE | 0.004 |
 | nid / scl_sp | TRUE | 3.1 with the correct G2''; 0.003 with esreg's G2'' |
-| iid / ind | either | 0.33 (see below) |
+| iid / ind | either | 0.33 (0.41 with misspec = TRUE and correct G2''; see below) |
 
 Sheather-Jones bandwidths agree with `bw.SJ` within 0.5% (R bins to 1000 points; we use exact
 pair sums). The KDE truncated moments for `scl_sp` use the closed form of the Gaussian-kernel
@@ -153,9 +153,10 @@ inflate the ES-intercept SE systematically on row-bootstrap resamples:
 1. **Quadratic bias in `-2 A C_12`:** `Lambda_12 = mean[x_q G2'(eta) d / a]` is linear in `d`
    with positive weight, while the leading shifted-scale term of `C_12` is
    `C_12^{mis,xi} = mean[x_q G2(eta) G2'(eta) ((1 - a)/a^2) xi d]` with `xi < 0` (opposite sign
-   to `d`, magnified by `(1 - a)|xi| / a^2`). Their product `-2 A C_12^{mis,xi}` is therefore a
-   strictly positive quadratic form in `d` (scaling as `|xi| Var(d) / a^3`) whose expectation
-   is positive even when `E[d] = 0`. On a bootstrap resample, `Var(d)` is 2.07-2.56x larger than
+   to `d`, magnified by `(1 - a)|xi| / a^2`). Their product `-2 A C_12^{mis,xi}` is a bilinear
+   form in `d` and `(-xi) d` scaling as `|xi| Var(d) / a^3`; because `-xi_i` is dominated by
+   the large positive shift `max(y)`, it behaves as a positive quadratic term in practice whose
+   expectation is positive even when `E[d] = 0`. On a bootstrap resample, `Var(d)` is 2.07-2.56x larger than
    on a sample because the parametric location-scale CDF and semiparametric quantile regression
    diverge more under multinomial weights, inflating the median resample SE well above the
    sample SE (and doubling it at `alpha = 1%`). Dropping either `Lambda_12` or `C_12^{mis}`
@@ -168,4 +169,4 @@ inflate the ES-intercept SE systematically on row-bootstrap resamples:
    `alpha = 1%` the 2x2 `Lambda_22` block loses positive definiteness in ~20% of samples).
 
 Quantitative breakdown on paired sample/resample draws: `scripts/esr_boot_misspec_decomp.py`
-and `results/mc-esr-boot/misspec_decomp.json` (summarised in `REPORT.md` section 3.1).
+and `results/mc-esr-boot/misspec_decomp.json` (summarised in `REPORT.md` section 3.2).

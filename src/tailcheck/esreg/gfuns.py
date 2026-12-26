@@ -50,7 +50,7 @@ def g1_prime_prime(z: Arr, kind: G1) -> Arr:
 
 def curly_g2(z: Arr, kind: G2) -> Arr:
     z = np.asarray(z, dtype=np.float64)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
         if kind == G2.NEG_INV:
             return -np.log(-z)
         if kind == G2.INV_SQRT:

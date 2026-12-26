@@ -433,3 +433,51 @@ def test_downloads_written_atomically(tmp_path: Path, monkeypatch: pytest.Monkey
     with pytest.raises(OSError):
         data.fetch_fred("X", tmp_path)
     assert list((tmp_path / "raw" / "fred").glob("*")) == []  # no truncated snapshot left
+
+
+def test_corrupt_binance_zip_raises_data_error() -> None:
+    from tailcheck.data import DataError
+
+    with pytest.raises(DataError, match="invalid Binance zip"):
+        parse_binance_zip(b"not a zip file")
+    with pytest.raises(DataError, match="unreadable Binance CSV"):
+        parse_binance_zip(_zip_csv([]))
+    with pytest.raises(DataError, match="timestamps"):
+        parse_binance_zip(_zip_csv([["open_time", "o", "h", "l", "c"], ["bad", 1, 2, 0.5, 1.0]]))
+
+
+def test_study_vol_lookback_and_empty_regime_guard(tmp_path: Path) -> None:
+    _write_synthetic(tmp_path / "data", "AAA", 360, 0)
+    cfg = runner.load_config(_toml(tmp_path))
+    cfg["regimes"] = {"vol_lookback": 500}
+    with pytest.raises(ValueError, match="vol_lookback"):
+        runner.asset_frame(cfg, "AAA")
+
+    # Empty turbulent regime (e.g. constant RV) returns nan regime block cleanly
+    npz = tmp_path / "f.npz"
+    rng = np.random.default_rng(1)
+    r = rng.standard_normal(200)
+    np.savez(
+        npz,
+        r=r,
+        q=np.full((200, 1), -2.0),
+        e=np.full((200, 1), -2.5),
+        sigma=np.ones(200),
+        turbulent=np.zeros(200, dtype=np.int8),
+        as_sum=np.zeros((3, 1, 10)),
+    )
+    out = runner.backtest_unit(
+        {
+            "cfg": {"backtest": {"esr_versions": [3], "mcneil_frey_boot": 19}},
+            "asset": "AAA",
+            "model": "hs",
+            "j": 0,
+            "alpha": 0.025,
+            "npz": str(npz),
+            "seed": 1,
+        }
+    )
+    assert out["regime_turbulent"]["n"] == 0  # type: ignore[index]
+    assert np.isnan(out["regime_turbulent"]["hit_rate"])  # type: ignore[index]
+    assert np.isnan(out["as_z2_turbulent"]["pvalue"])  # type: ignore[index]
+    assert out["as_z2_turbulent"]["reason"] == "empty regime"  # type: ignore[index]

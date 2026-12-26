@@ -32,10 +32,15 @@ comes from those files; the commands that rebuild them are at the end.
   n = 1000 and 2000) the bootstrap restores the size of the one-sided v3 test (4.3% in 1,000
   null replications, interval 2.2-6.1%) and nearly doubles its power at n = 1000 (0.65
   against 0.35-0.37). Its two-sided p-value is oversized there (8.1%, interval 5.8-10.9%)
-  because the default standard error behaves differently on resamples than on samples (how,
-  inside that SE, is only partly known); alpha = 1%, other DGPs and estimated forecasts are
-  unmeasured. The strict ESR test is mildly
-  oversized at n = 1000 asymptotically (7.3%) and 6.2% with the bootstrap (section 3.1).
+  because a 1/alpha^3 misspecification cross-term (`-2 A C_12^{mis,xi}`) and Schur-complement
+  instability inflate the default standard error on resamples; accordingly, `esr_backtest`
+  omits the two-sided v3 bootstrap (sections 3.1-3.2). At alpha = 1% (2,500 warp-speed
+  replications across 8 DGPs; section 3.2), the bootstrap fixes strict ESR oversizing at
+  n = 1000 (`garch-t5`: 8.7% to 4.8%), while one-sided v3 bootstrap is oversized at n = 1000
+  (8.0-10.3%) from the same 1/alpha^3 amplification and recovers to nominal by n = 2000 (3.6%);
+  estimated forecasts and exact-bootstrap cells at alpha = 1% remain unmeasured. The strict ESR
+  test is mildly oversized at n = 1000, alpha = 2.5% asymptotically (7.3%) and 6.2% with the
+  bootstrap (section 3.1).
 - **Full-profile Monte Carlo** (815 cells, 4,036,400 replications, 1,000 null replications per
   ESR cell; section 3.0) supersedes the quick run's ESR size statements. The asymptotic strict
   ESR test is oversized for n <= 2000: 11.7% [9.9, 13.8] at n = 500, alpha = 1%; 8.6% at
@@ -145,7 +150,7 @@ median of 0.034 and at most 0.76 (`results/study-v1/backtests.csv`, columns `esr
 Details: `docs/esreg-covariance.md`.
 
 **Units.** The strict ESR statistic should not change when `r`, `q` and `e` are rescaled.
-tailcheck's now does not (tested at 1e-7, 1e-3 and 1e7 times the example data; at commit
+tailcheck's now does not (tested from 1e-11 to 1e7 times the example data; at commit
 `b6b715c`, 1e-3 gave p = 0.003 instead of 0.215). `esback` 0.3.1 changes: 0.19, 0.38, 0.95, 1.00 and
 0.00 at scales 1, 0.01, 0.002, 0.001 and 0.0001 (`scripts/r_fixtures/scale_repro.R`). All
 fixtures and all results in this report are in percent, where the comparison above holds.
@@ -491,9 +496,10 @@ terms of `misspec = True`:
    `Lambda_12 = mean[x_q G2'(eta) d / alpha]` is linear in `d = F - alpha` with positive
    weight, while the leading shifted-scale term of `C_12` is
    `C_12^{mis,xi} = mean[x_q G2(eta) G2'(eta) ((1 - alpha)/alpha^2) xi d]` with `xi < 0`.
-   Their product `-2 A C_12^{mis,xi}` is therefore a strictly positive quadratic form in `d`
-   scaling as `|xi| Var(d) / alpha^3`: even under correct specification (`E[d] = 0`), it
-   inflates the SE in proportion to `Var(d)`. On row-bootstrap resamples, `Var(d)` is
+   Their product `-2 A C_12^{mis,xi}` is a bilinear form in `d` and `(-xi) d` scaling as
+   `|xi| Var(d) / alpha^3`; because `-xi_i` is dominated by the large positive shift `max(y)`,
+   it behaves as a positive quadratic term in practice: even under correct specification
+   (`E[d] = 0`), it inflates the SE in proportion to `Var(d)`. On row-bootstrap resamples, `Var(d)` is
    2.07-2.56x larger than on samples (the parametric location-scale CDF and semiparametric
    quantile regression diverge more under multinomial weights). Relative to the baseline
    numerator `C_22^{base}`, median `-2 A C_12^{mis,xi}` jumps from +0.189 (mean +0.432) on

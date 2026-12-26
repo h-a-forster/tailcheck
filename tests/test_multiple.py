@@ -28,3 +28,7 @@ def test_invalid_pvalues_raise() -> None:
             holm(bad)
         with pytest.raises(ValueError, match="\\[0, 1\\]"):
             benjamini_hochberg(bad)
+    with pytest.raises(ValueError, match="numeric"):
+        holm([True, False])
+    with pytest.raises(ValueError, match="numeric"):
+        benjamini_hochberg([True, False])

@@ -349,3 +349,83 @@ def test_bandwidth_sj_memory_and_binned_path() -> None:
     assert peak < 150e6  # all-pairs arrays would need about 0.7 GB at n = 6000
     h_binned = bandwidth_sj(x, max_exact=1000)  # data binned first, as R's bw.SJ
     assert h_binned == pytest.approx(h_exact, rel=1e-3)
+
+
+def test_bandwidth_sj_extreme_scales() -> None:
+    x = np.random.default_rng(0).standard_normal(200)
+    h0 = bandwidth_sj(x)
+    for c in (1e-50, 1e50):
+        assert bandwidth_sj(x * c) / c == pytest.approx(h0, rel=1e-6)
+
+
+def test_quantreg_near_constant_empty_and_bandwidth_validation() -> None:
+    from tailcheck.esreg.quantreg import bofinger, chamberlain, quantile_regression_se_iid
+
+    with pytest.raises(ValueError):
+        quantile_regression([], [], 0.05)
+    with pytest.raises(ValueError):
+        quantile_regression([True, False, True], [1.0, 2.0, 3.0], 0.5)
+    rng = np.random.default_rng(1)
+    y = rng.standard_normal(300)
+    x = -2.3 + rng.normal(0, 1e-15, 300)
+    b = quantile_regression(y, np.column_stack([np.ones(300), x]), 0.05)
+    assert np.all(np.isfinite(b))
+    # Large constant offset on y must preserve exact slope (no HiGHS tolerance collapse)
+    x1 = rng.standard_normal(300)
+    y_base = 2.0 + 1.5 * x1 + rng.standard_normal(300)
+    xm = np.column_stack([np.ones(300), x1])
+    b_base = quantile_regression(y_base, xm, 0.05)
+    b_shifted = quantile_regression(y_base + 1e8, xm, 0.05)
+    assert b_shifted[1] == pytest.approx(b_base[1], abs=1e-7)
+    assert b_shifted[0] - 1e8 == pytest.approx(b_base[0], abs=1e-6)
+
+    for fn in (hall_sheather, bofinger, chamberlain):
+        with pytest.raises(ValueError):
+            fn(0, 0.05)
+        with pytest.raises(ValueError):
+            fn(-5, 0.05)
+        with pytest.raises(ValueError):
+            fn(True, 0.05)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            fn(100, 0.0)
+    se2 = quantile_regression_se_iid([1.0, 2.0], [[1.0], [1.0]], 0.5, [1.5])
+    assert np.all(np.isnan(se2))
+
+
+def test_intercept_only_forces_misspec_false_non_integer_n_alpha() -> None:
+    """For intercept-only fits (kq=ke=1), misspec is forced False so non-integer n*alpha
+    order-statistic rounding does not distort the SE."""
+    rng = np.random.default_rng(7)
+    y = rng.standard_t(5, 550)  # n*alpha = 5.5 at alpha = 0.01
+    fit = esreg(y, None, None, 0.01, early_stopping=0)
+    cov_default, info = vcov_details(fit, "nid", "scl_sp", misspec=True)
+    cov_nomis, _ = vcov_details(fit, "nid", "scl_sp", misspec=False)
+    assert info["misspec"] is False
+    np.testing.assert_allclose(cov_default, cov_nomis, rtol=1e-12)
+
+
+def test_esreg_barrier_warnings_and_bool_g_rejection() -> None:
+    import warnings
+
+    from tailcheck.esreg.covariance import location_scale_fit
+    from tailcheck.esreg.estimator import _fix_es_intercept, _Objective
+
+    xe = np.column_stack([np.ones(100), np.linspace(-2.0, -1.0, 100)])
+    b = np.array([-2.0, 1.0, -0.005, 0.0])
+    _fix_es_intercept(b, xe, 2, -0.01, 0.1)
+    val = _Objective(np.linspace(-5.0, 0.0, 100), xe, xe, 0.05, G1.ZERO, G2.NEG_INV, -0.01)(b)
+    assert np.isfinite(val)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        gfuns.curly_g2(np.array([1000.0]), G2.EXP)
+        x_lin = np.column_stack([np.ones(50), np.linspace(-1.0, 1.0, 50)])
+        mu, sig = location_scale_fit(2.0 + 3.0 * x_lin[:, 1], x_lin)
+        assert np.all(np.isfinite(mu)) and np.all(sig > 0)
+        esreg(np.zeros(200), x_lin[:200, 1] if len(x_lin) >= 200 else None, None, 0.05, seed=0)
+    assert not caught
+
+    with pytest.raises(ValueError):
+        esr_loss([-1.0, -2.0], [-1.0, -1.0], [-2.0, -2.0], 0.05, g1=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        esreg(np.linspace(-3.0, 1.0, 200), None, None, 0.05, g2=True)  # type: ignore[arg-type]

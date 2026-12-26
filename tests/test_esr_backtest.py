@@ -99,7 +99,21 @@ def test_esr_statistic_does_not_depend_on_scale(version: int, c: float) -> None:
 
 def test_esr_invalid_options_raise() -> None:
     r, e = FC.r.to_numpy(), FC.e_true_025.to_numpy()
-    for bad in ({"sparsity": "x"}, {"sigma_est": "x"}, {"early_stopping": -1}):
+    for bad in (
+        {"sparsity": "x"},
+        {"sigma_est": "x"},
+        {"early_stopping": -1},
+        {"early_stopping": True},
+        {"early_stopping": 1.5},
+        {"n_boot": -1},
+        {"n_boot": True},
+        {"n_boot": 1.5},
+        {"version": True},
+        {"version": 1.0},
+        {"seed": -1},
+        {"seed": -10, "early_stopping": 0, "n_boot": 2},
+        {"seed": True},
+    ):
         with pytest.raises(ValueError):
             esr_backtest(r, e, 0.025, **bad)  # type: ignore[arg-type]
 
@@ -130,6 +144,14 @@ def test_esr_v3_constant_forecast_uses_intercept_only_quantile() -> None:
     assert len(res.details["coef_q"]) == 1 and len(res.details["coef_e"]) == 1
     assert len(res.details["se_q"]) == 1 and len(res.details["se_e"]) == 1
     assert res.details["sparsity"] == "iid" and res.details["sigma_est"] == "ind"
+    assert res.details["misspec"] is False
+    # Non-integer n*alpha (550 * 0.01 = 5.5) must match misspec=False without rounding jump
+    r550 = np.random.default_rng(19).standard_t(5, 550)
+    e550 = np.full(550, -3.5)
+    c_def = esr_backtest(r550, e550, 0.01, 3, seed=1)
+    c_nom = esr_backtest(r550, e550, 0.01, 3, misspec=False, seed=1)
+    assert c_def.details["misspec"] is False
+    assert c_def.statistic == pytest.approx(c_nom.statistic, rel=1e-12)
 
 
 def test_esr_v3_constant_forecast_matches_remark_210_and_directionality() -> None:

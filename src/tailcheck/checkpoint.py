@@ -314,7 +314,7 @@ class UnitStore:
             return False
 
     def write(self, unit_id: str, payload: Mapping[str, object]) -> Path:
-        body = {"unit": unit_id, **_jsonable(dict(payload)), "complete": True}
+        body = {**_jsonable(dict(payload)), "unit": unit_id, "complete": True}
         p = self.path(unit_id)
         _atomic_write_bytes(p, json.dumps(body, allow_nan=False).encode())
         return p

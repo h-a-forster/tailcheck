@@ -14,7 +14,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import stats
 
-from tailcheck._validation import as_float_1d, check_alpha, check_same_length
+from tailcheck._validation import (
+    as_float_1d,
+    check_alpha,
+    check_int,
+    check_same_length,
+    check_seed,
+)
 from tailcheck.results import BacktestResult
 
 # simulate(rng, n_paths) -> array of shape (n_paths, T): return paths drawn from the
@@ -88,8 +94,9 @@ def acerbi_szekely_test(
     alpha = check_alpha(alpha)
     if statistic not in ("z1", "z2"):
         raise ValueError("statistic must be 'z1' or 'z2'")
-    if n_sim < 1 or chunk < 1:
-        raise ValueError("n_sim and chunk must be positive")
+    n_sim = check_int(n_sim, "n_sim", min_value=1)
+    chunk = check_int(chunk, "chunk", min_value=1)
+    seed = check_seed(seed)
     ra, qa, ea = _rqe(r, q, e)
     t = len(ra)
     z_obs = (
@@ -191,10 +198,11 @@ def mcneil_frey(
         check_same_length([ra, sa], ["r", "sigma"])
         if np.any(sa <= 0):
             raise ValueError("sigma must be positive")
-    if n_boot < 1:
-        raise ValueError("n_boot must be positive")
+    n_boot = check_int(n_boot, "n_boot", min_value=1)
+    seed = check_seed(seed)
     h = ra <= qa
-    eps = (ra[h] - ea[h]) / sa[h]
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        eps = (ra[h] - ea[h]) / sa[h]
     m = len(eps)
     if m < 3:
         return BacktestResult(
@@ -206,8 +214,18 @@ def mcneil_frey(
             "less",
             {"reason": f"fewer than 3 exceedances ({m})", "hits": m},
         )
-    sd = float(eps.std(ddof=1))
-    if sd == 0.0:
+    if not np.all(np.isfinite(eps)):
+        return BacktestResult(
+            "mcneil_frey",
+            math.nan,
+            math.nan,
+            len(ra),
+            None,
+            "less",
+            {"reason": "non-finite exceedance residuals", "hits": m},
+        )
+    scale = float(np.max(np.abs(eps)))
+    if scale == 0.0:
         return BacktestResult(
             "mcneil_frey",
             math.nan,
@@ -217,15 +235,35 @@ def mcneil_frey(
             "less",
             {"reason": "exceedance residuals have zero variance", "hits": m},
         )
-    t0 = math.sqrt(m) * float(eps.mean()) / sd
+    eps_s = eps / scale
+    sd_s = float(eps_s.std(ddof=1))
+    if not math.isfinite(sd_s) or sd_s <= 1e-12:
+        return BacktestResult(
+            "mcneil_frey",
+            math.nan,
+            math.nan,
+            len(ra),
+            None,
+            "less",
+            {"reason": "exceedance residuals have zero variance", "hits": m},
+        )
+    t0 = math.sqrt(m) * float(eps_s.mean()) / sd_s
     rng = np.random.default_rng(seed)
-    centred = eps - eps.mean()
+    # Standardize to unit variance so the zero-mean/zero-sd tie cutoff (1e-12) is scale-free.
+    centred = (eps_s - eps_s.mean()) / sd_s
     idx = rng.integers(0, m, size=(n_boot, m))
     bs = centred[idx]
+    bmean = bs.mean(axis=1)
     bsd = bs.std(axis=1, ddof=1)
+    zero_sd = bsd <= 1e-12
+    zero_mean = np.abs(bmean) <= 1e-12
     with np.errstate(divide="ignore", invalid="ignore"):
-        tb = math.sqrt(m) * bs.mean(axis=1) / bsd
-    tb = tb[np.isfinite(tb)]
+        tb = np.where(
+            zero_sd,
+            np.where(zero_mean, np.nan, np.copysign(np.inf, bmean)),
+            math.sqrt(m) * bmean / bsd,
+        )
+    tb = tb[~np.isnan(tb)]
     b = len(tb)
     if b == 0:
         return BacktestResult(

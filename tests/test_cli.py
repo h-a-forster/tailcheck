@@ -122,3 +122,9 @@ def test_run_exit_code_reports_incomplete_runs(
     )
     assert main(["mc", "boot-run", "--config", "x.toml", "--max-minutes", "1"]) == code
     assert text in capsys.readouterr().out
+
+
+def test_cli_backtest_rejects_negative_seed(tmp_path: Path) -> None:
+    p = tmp_path / "nohits.csv"
+    p.write_text("r,q,e\n" + "0.5,-2.0,-2.5\n" * 20)
+    assert main(["backtest", str(p), "--no-esr", "--seed", "-1"]) == 2

@@ -5,6 +5,64 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Full-profile Monte Carlo results (`results/mc-full/`, 815 cells, 4,036,400 replications)
+  and `scripts/mc_timing.py`.
+- Reproducible benchmark figures (`scripts/make_figures.py`, `docs/figures/*.png`).
+- Constant-forecast ESR v3 support via intercept-only joint regression `(r - e) ~ 1 | 1`
+  (forcing `iid` sparsity, `ind` truncated variance, and `misspec=False`).
+- Block-Schur misspecification decomposition (`scripts/esr_boot_misspec_decomp.py`,
+  `results/mc-esr-boot/misspec_decomp.json`) and alpha = 1% bootstrap ESR study
+  (`configs/mc_esr_boot_alpha1.toml`, `results/mc-esr-boot-alpha1/`).
+- Indefinite Hessian `Lambda` warning in `esr_backtest` `details["warnings"]` and
+  scale-invariant positive-definiteness check on `cov_e`.
+
+### Changed
+
+- `esr_backtest` version 3 omits `pvalue_bootstrap_two_sided` (matching Bayer & Dimitriadis
+  2022 one-sided v3) after isolating the `1/alpha^3` misspecification cross-term inflating
+  resample SEs.
+- Strict input validation across public functions: reject `bool` arrays/scalars and
+  non-integer counts/seeds/versions with `ValueError`, validate `rolling_forecast` bounds,
+  reject duplicate or zero-variance-pair columns in `model_confidence_set` (returning all
+  models included at `p = 1.0` when all columns are identical), and require `nobs > k` in
+  `dynamic_quantile`.
+
+### Fixed
+
+- `esr_boot.collect_boot`: use `<= level` (not `< level`) for discrete exact-bootstrap
+  p-values `(1 + count) / (B + 1)` so `B = 19` and `B = 99` achieve nominal size (historical
+  `results/mc-esr-boot/size_power.csv` predates this fix).
+- `esreg.covariance`: force `misspec=False` for intercept-only fits (`kq = ke = 1`) to avoid
+  `O(1/n)` order-statistic SE distortion when `n * alpha` is non-integer; standardize data in
+  `bandwidth_sj` to prevent overflow/underflow at extreme scales (`1e±50`) and guard
+  non-positive curvature estimates; guard zero-residual `location_scale_fit` against BFGS
+  overflow.
+- `esreg.estimator` & `quantreg`: align ILS candidate intercept repair threshold with the
+  `-0.01 * unit` barrier; use magnitude-aware LP column scaling on covariates (and on `y`
+  only when `max(|y|) / scale_of(y) > 1e10`) to avoid HiGHS failures on near-constant
+  covariates without shrinking slacks on large-offset responses; validate empty arrays and
+  bandwidth parameters.
+- `es_tests.mcneil_frey`: rescale exceedance residuals before computing `sd` (preventing
+  floating-point noise false rejections and `1e±155` overflow/underflow), standardize centred
+  residuals before bootstrap tie detection, guard overflowed residuals, and retain `±inf`
+  bootstrap draws when `bsd == 0` with nonzero mean.
+- `esr_backtest`: validate `seed`, `version`, `n_boot`, and `early_stopping` upfront; enforce
+  `MIN_TAIL_OBS` inside `_bootstrap`; record actual `info["misspec"]`.
+- `var_tests`: scale `dynamic_quantile`'s VaR regressor by `max(|q|)` before computing RMS
+  (preventing squaring overflow/underflow at `1e±155`+) and record `details["reason"]` for
+  all symmetric degenerate transition tables in `christoffersen_independence`.
+- `forecasters`: clamp GJR variance recursion parameters (`alpha + gamma >= 0`, `s2 >= 0`) so
+  solver tolerance cannot produce negative variance; reject constant windows cleanly in GARCH
+  forecasters; use `inf` penalty and scale-aware VaR floor in `CaviarSAV`; validate finite
+  inputs in `empirical_var_es`, `fit_gpd_tail`, and `gpd_var_es`.
+- `checkpoint`, `data`, `cli`, `study.runner`: prevent payload `"unit"` key from overwriting
+  `unit_id`; wrap `BadZipFile`/`EmptyDataError` in `DataError`; validate `--max-minutes` and
+  `--seed`; guard `vol_lookback` and empty regime masks.
+- Documentation parity across `README.md`, `REPORT.md`, `docs/esreg-covariance.md`, and
+  `docs/DESIGN.md`.
+
 ## [0.1.0] - 2026-10-30
 
 First release. Not on PyPI; install from GitHub.

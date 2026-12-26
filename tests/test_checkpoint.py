@@ -182,3 +182,10 @@ def test_read_only_creates_nothing(tmp_path: Path) -> None:
     assert ro.completed() == ["u"]
     with pytest.raises(ConfigMismatchError):
         UnitStore(tmp_path, "other", read_only=True)
+
+
+def test_write_preserves_unit_id_when_payload_has_unit_key(tmp_path: Path) -> None:
+    store = UnitStore(tmp_path, "abc")
+    store.write("real_id", {"unit": "spoofed", "x": 1})
+    assert store.completed() == ["real_id"]
+    assert store.read("real_id")["unit"] == "real_id"

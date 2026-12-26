@@ -218,3 +218,61 @@ def test_mcneil_frey_against_esback_er_backtest() -> None:
             fc.r, fc[f"q_{s}_025"], fc[f"e_{s}_025"], sigma=fc.s, n_boot=20000, seed=1
         )
         assert res.pvalue == pytest.approx(case["pvalue_onesided_standardized"], abs=0.07)
+
+
+def test_mcneil_frey_float_noise_extreme_scales_and_inf_bootstrap() -> None:
+    # Mathematically constant r - e = 0.5 with float rounding noise must be zero-variance nan
+    q = -1.645 + np.random.default_rng(99).normal(0, 0.2, 300)
+    res_const = mcneil_frey(q.copy(), q, q - 0.5, n_boot=100, seed=0)
+    assert math.isnan(res_const.pvalue)
+    assert "zero variance" in res_const.details["reason"]
+
+    # Extreme scales must not overflow/underflow sd
+    r = np.array([-3.0, -2.6, -2.2, -2.9, 0.0, 1.0])
+    qa = np.full(6, -2.0)
+    ea = np.full(6, -2.5)
+    base = mcneil_frey(r, qa, ea, n_boot=200, seed=1)
+    for c in (1e-200, 1e155):
+        scaled = mcneil_frey(r * c, qa * c, ea * c, n_boot=200, seed=1)
+        assert scaled.statistic == pytest.approx(base.statistic, rel=1e-12)
+        assert scaled.pvalue == pytest.approx(base.pvalue, abs=1e-12)
+
+    # Small-m bootstrap retains +-inf draws when bsd==0 and bmean!=0 (no 11% downward bias)
+    r3 = np.array([-4.0, -3.5, -2.5, 0.5, 1.0])
+    q3, e3 = np.full(5, -2.0), np.full(5, -2.5)
+    res3 = mcneil_frey(r3, q3, e3, n_boot=500, seed=42)
+    assert res3.details["n_boot"] == 500  # none of the 3 centred residuals is 0
+
+    # Near-constant residuals with tiny sd_s > 1e-12 must stay scale-invariant in bootstrap
+    r_tiny = np.array([-3.0, -3.0, -3.0, -3.0 - 2.5e-12, 1.0])
+    r_mod = np.array([-3.0, -3.0, -3.0, -3.0 - 2.5e-6, 1.0])
+    q_t, e_t = np.full(5, -1.5), np.full(5, -2.0)
+    res_tiny = mcneil_frey(r_tiny, q_t, e_t, n_boot=500, seed=7)
+    res_mod = mcneil_frey(r_mod, q_t, e_t, n_boot=500, seed=7)
+    assert res_tiny.details["n_boot"] == 500
+    assert res_tiny.details["pvalue_two_sided"] == pytest.approx(
+        res_mod.details["pvalue_two_sided"], abs=1e-12
+    )
+
+    # Overflowing (r - e) / sigma returns clean nan with non-finite reason
+    res_ov = mcneil_frey(
+        np.full(4, -1e200),
+        np.full(4, -0.4e200),
+        np.full(4, -0.5e200),
+        sigma=np.full(4, 1e-200),
+        n_boot=20,
+        seed=0,
+    )
+    assert math.isnan(res_ov.pvalue) and "non-finite" in res_ov.details["reason"]
+
+    # Strict bool / float / negative-seed rejection
+    with pytest.raises(ValueError):
+        mcneil_frey(r, qa, ea, n_boot=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        mcneil_frey(r, qa, ea, n_boot=1.5)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        mcneil_frey(r, qa, ea, seed=-1)
+    with pytest.raises(ValueError):
+        acerbi_szekely_test(r, qa, ea, 0.05, _normal_sim(6), n_sim=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        acerbi_szekely_test(r, qa, ea, 0.05, _normal_sim(6), seed=-1)
